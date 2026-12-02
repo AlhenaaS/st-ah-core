@@ -105,9 +105,19 @@ and somewhere ahead water splashes — the <b>Silver Stream</b>, the border of S
     ];
     for (const base of bases) {
         try {
+            // Версия из version.json = cache-buster для движка: jsDelivr кэширует
+            // @main до 12 часов (HTTP max-age до 7 дней в браузере), и после пуша
+            // юзеры могли бы часами сидеть на старом коде. ?v=<версия> ломает кэш
+            // сразу после обновления version.json.
+            let v = '';
+            try {
+                const res = await fetch(`${base}/engine/version.json?v=${Date.now()}`, { cache: 'no-store' });
+                if (res.ok) v = (await res.json()).version ?? '';
+            } catch { /* оффлайн — пробуем без buster */ }
+            const engineUrl = `${base}/engine/engine.js${v ? `?v=${v}` : ''}`;
             if (base.includes('raw.githubusercontent')) {
                 // raw отдаёт text/plain — для import() нужен blob
-                const res = await fetch(`${base}/engine/engine.js`, { cache: 'no-store' });
+                const res = await fetch(engineUrl, { cache: 'no-store' });
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const code = await res.text();
                 const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
@@ -115,10 +125,10 @@ and somewhere ahead water splashes — the <b>Silver Stream</b>, the border of S
                 URL.revokeObjectURL(url);
                 await engine.boot(AHCORE_CONFIG, { engineVersion: 'raw' });
             } else {
-                const engine = await import(`${base}/engine/engine.js`);
-                await engine.boot(AHCORE_CONFIG, { engineVersion: 'cdn' });
+                const engine = await import(engineUrl);
+                await engine.boot(AHCORE_CONFIG, { engineVersion: v || 'cdn' });
             }
-            console.info('[AlhenaCore] engine loaded from', base);
+            console.info('[AlhenaCore] engine loaded from', base, v);
             return;
         } catch (e) {
             console.warn('[AlhenaCore] source failed:', base, e);
