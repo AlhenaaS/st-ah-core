@@ -107,44 +107,31 @@ it lives in tree sap, in dew, in the attentive gaze of your healer.</p>
     ],
 };
 
-// ── Мини-загрузчик движка: CDN-фоллбеки (jsDelivr → gcore → raw+blob) ──
+// ── Мини-загрузчик движка: raw.githubusercontent + blob ──
+// Почему не jsDelivr/gcore: их кэш @main может держать старые версии до 12 ч,
+// при этом purge.jsdelivr.net gcore не чистит, а query-параметры gcore включает
+// в cache key (отдельный stale-кэш на каждый ?v=). version.json читаем тоже с
+// raw — он нужен только как метка версии в логах.
 (async () => {
     const { user, name, branch } = AHCORE_REPO;
-    const bases = [
-        `https://cdn.jsdelivr.net/gh/${user}/${name}@${branch}`,
-        `https://gcore.jsdelivr.net/gh/${user}/${name}@${branch}`,
-        `https://raw.githubusercontent.com/${user}/${name}/${branch}`,
-    ];
-    for (const base of bases) {
+    const base = `https://raw.githubusercontent.com/${user}/${name}/${branch}`;
+    try {
+        let v = '';
         try {
-            // Версия из version.json = cache-buster для движка: jsDelivr кэширует
-            // @main до 12 часов (HTTP max-age до 7 дней в браузере), и после пуша
-            // юзеры могли бы часами сидеть на старом коде. ?v=<версия> ломает кэш
-            // сразу после обновления version.json.
-            let v = '';
-            try {
-                const res = await fetch(`${base}/engine/version.json?v=${Date.now()}`, { cache: 'no-store' });
-                if (res.ok) v = (await res.json()).version ?? '';
-            } catch { /* оффлайн — пробуем без buster */ }
-            const engineUrl = `${base}/engine/engine.js${v ? `?v=${v}` : ''}`;
-            if (base.includes('raw.githubusercontent')) {
-                // raw отдаёт text/plain — для import() нужен blob
-                const res = await fetch(engineUrl, { cache: 'no-store' });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                const code = await res.text();
-                const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
-                const engine = await import(url);
-                URL.revokeObjectURL(url);
-                await engine.boot(AHCORE_CONFIG, { engineVersion: 'raw' });
-            } else {
-                const engine = await import(engineUrl);
-                await engine.boot(AHCORE_CONFIG, { engineVersion: v || 'cdn' });
-            }
-            console.info('[AlhenaCore] engine loaded from', base, v);
-            return;
-        } catch (e) {
-            console.warn('[AlhenaCore] source failed:', base, e);
-        }
+            const res = await fetch(`${base}/engine/version.json`, { cache: 'no-store' });
+            if (res.ok) v = (await res.json()).version ?? '';
+        } catch { /* оффлайн — метка не критична */ }
+        // raw отдаёт text/plain — для import() нужен blob. fetch с no-store:
+        // браузерный кэш не должен удерживать старый engine.js после пуша.
+        const res = await fetch(`${base}/engine/engine.js`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const code = await res.text();
+        const url = URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+        const engine = await import(url);
+        URL.revokeObjectURL(url);
+        await engine.boot(AHCORE_CONFIG, { engineVersion: v || 'raw' });
+        console.info('[AlhenaCore] engine loaded from raw.githubusercontent, version', v);
+    } catch (e) {
+        console.warn('[AlhenaCore] engine unavailable — карточка работает как обычный бот', e);
     }
-    console.warn('[AlhenaCore] engine unavailable — карточка работает как обычный бот');
 })();
