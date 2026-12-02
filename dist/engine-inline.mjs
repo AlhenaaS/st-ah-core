@@ -14,7 +14,7 @@
  * Версия должна совпадать с engine/version.json.
  */
 
-const ENGINE_VERSION = '0.4.1';
+const ENGINE_VERSION = '0.4.2';
 
 /** Маркер, по которому движок узнаёт своё интро-сообщение в чате. */
 const MARKER = 'data-ahcore="1"';
@@ -800,7 +800,7 @@ function buildIntroFragment(config, ctx) {
         '<script type="module">',
         `window.AHCORE = ${payload};`,
         `(${AHCORE_MESSAGE_RUNTIME.toString()})();`,
-        '</script>',
+        '<' + '/script>',
     ].join('\n');
 }
 

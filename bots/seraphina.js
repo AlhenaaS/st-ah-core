@@ -56,7 +56,9 @@ it lives in tree sap, in dew, in the attentive gaze of your healer.</p>
                     name: { ru: 'Прогулка по лесу', en: 'Walk in the forest' },
                     tags: { ru: 'тропы • лес', en: 'paths • woods' },
                     description: { ru: 'Мшистая тропа и разговоры под кронами.', en: 'A mossy path and talk beneath the canopy.' },
-                    greeting: 1,
+                    // Без greeting: выбор ведёт на условный шаг «Тропа» (демо when),
+                    // финальное приветствие выбирается там.
+                    goto: 'trail',
                     vars: { path: 'walk' },
                 },
                 {
@@ -73,19 +75,29 @@ it lives in tree sap, in dew, in the attentive gaze of your healer.</p>
         {
             // when-условие: шаг виден только если answers.begin === 'walk' (vars.path тоже можно).
             id: 'trail',
-            type: 'info',
+            type: 'choice',
             skippable: true,
             when: (answers, vars) => answers.begin === 'walk' || vars.path === 'walk',
             title: { ru: 'Тропа под кронами', en: 'The trail beneath the canopy' },
             subtitle: { ru: 'Ты выбрала прогулку — вот что ты видишь', en: 'You chose to walk — here is what you see' },
-            html: {
-                ru: `<p>Мшистая тропа ведёт между дубами-великанами. Воздух пахнет дождём и озоном,
-а где-то впереди слышится плеск — так звучит <b>Серебряный ручей</b>, граница владений Серафины.</p>
-<p><i>Пойдёшь ли ты к воде — решится уже в игре.</i></p>`,
-                en: `<p>The mossy path winds between giant oaks. The air smells of rain and ozone,
-and somewhere ahead water splashes — the <b>Silver Stream</b>, the border of Seraphina's domain.</p>
-<p><i>Whether you approach the water — that is decided in the game.</i></p>`,
-            },
+            options: [
+                {
+                    id: 'to_the_stream',
+                    emoji: '💧',
+                    name: { ru: 'Пойти к Серебряному ручью', en: 'Approach the Silver Stream' },
+                    tags: { ru: 'вода • граница', en: 'water • border' },
+                    description: { ru: 'Начало истории у воды.', en: 'The story begins by the water.' },
+                    greeting: 1,
+                },
+                {
+                    id: 'stay_path',
+                    emoji: '🌲',
+                    name: { ru: 'Остаться на тропе', en: 'Stay on the path' },
+                    tags: { ru: 'осторожность', en: 'caution' },
+                    description: { ru: 'Начало истории в тени крон.', en: 'The story begins in the shade.' },
+                    greeting: 0,
+                },
+            ],
         },
     ],
     greetings: [

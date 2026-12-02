@@ -40,8 +40,21 @@ it lives in tree sap, in dew, in the attentive gaze of your healer.</p>
             subtitle: { ru: 'Выбор определит первое сообщение', en: 'Your choice defines the first message' },
             options: [
                 { id: 'rest', emoji: '🍵', name: { ru: 'Остаться у очага', en: 'Stay by the hearth' }, tags: { ru: 'покой • доверие', en: 'rest • trust' }, description: { ru: 'Чай ещё горячий, а Серафина рядом.', en: 'The tea is still warm, and Seraphina is near.' }, greeting: 0, vars: { path: 'hearth' } },
-                { id: 'walk', emoji: '🌿', name: { ru: 'Прогулка по лесу', en: 'Walk in the forest' }, tags: { ru: 'тропы • лес', en: 'paths • woods' }, description: { ru: 'Мшистая тропа и разговоры под кронами.', en: 'A mossy path and talk beneath the canopy.' }, greeting: 1, vars: { path: 'walk' } },
+                { id: 'walk', emoji: '🌿', name: { ru: 'Прогулка по лесу', en: 'Walk in the forest' }, tags: { ru: 'тропы • лес', en: 'paths • woods' }, description: { ru: 'Мшистая тропа и разговоры под кронами.', en: 'A mossy path and talk beneath the canopy.' }, goto: 'trail', vars: { path: 'walk' } },
                 { id: 'magic', emoji: '✨', name: { ru: 'Спросить о магии', en: 'Ask about magic' }, tags: { ru: 'чары • урок', en: 'charms • lesson' }, description: { ru: 'Зелёное свечение зовёт к знанию.', en: 'The green glow beckons toward knowledge.' }, greeting: 2, vars: { path: 'magic' } },
+            ],
+        },
+        {
+            // when-условие: шаг виден только если юзер выбрал прогулку (демо when).
+            id: 'trail',
+            type: 'choice',
+            skippable: true,
+            when: (answers, vars) => answers.begin === 'walk' || vars.path === 'walk',
+            title: { ru: 'Тропа под кронами', en: 'The trail beneath the canopy' },
+            subtitle: { ru: 'Ты выбрала прогулку — вот что ты видишь', en: 'You chose to walk — here is what you see' },
+            options: [
+                { id: 'to_the_stream', emoji: '💧', name: { ru: 'Пойти к Серебряному ручью', en: 'Approach the Silver Stream' }, tags: { ru: 'вода • граница', en: 'water • border' }, description: { ru: 'Начало истории у воды.', en: 'The story begins by the water.' }, greeting: 1 },
+                { id: 'stay_path', emoji: '🌲', name: { ru: 'Остаться на тропе', en: 'Stay on the path' }, tags: { ru: 'осторожность', en: 'caution' }, description: { ru: 'Начало истории в тени крон.', en: 'The story begins in the shade.' }, greeting: 0 },
             ],
         },
     ],
