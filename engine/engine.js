@@ -14,7 +14,7 @@
  * Версия должна совпадать с engine/version.json.
  */
 
-const ENGINE_VERSION = '0.4.0';
+const ENGINE_VERSION = '0.4.1';
 
 /** Маркер, по которому движок узнаёт своё интро-сообщение в чате. */
 const MARKER = 'data-ahcore="1"';
@@ -83,6 +83,9 @@ function normalizeConfig(raw) {
             skippable: s.skippable !== false,
             title: s.title ?? '',
             subtitle: s.subtitle ?? '',
+            // when — условие видимости (функция); сериализуется в интро-сообщение
+            // в buildIntroFragment (JSON функции не переживают).
+            when: s.when ?? null,
         };
         if (normalized.type === 'info') {
             normalized.html = s.html ?? '';
@@ -97,6 +100,7 @@ function normalizeConfig(raw) {
                 greeting: Number.isInteger(o?.greeting) ? o.greeting : null,
                 goto: o?.goto ?? null,
                 vars: (o?.vars && typeof o.vars === 'object') ? o.vars : {},
+                when: o?.when ?? null,
                 // Персона применяется ТОЛЬКО если автор бота явно задал её у варианта.
                 persona: (o?.persona && typeof o.persona === 'object') ? o.persona : null,
             }));
