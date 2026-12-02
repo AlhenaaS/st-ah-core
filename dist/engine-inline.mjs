@@ -1,8 +1,9 @@
 /**
  * AlhenaCore — движок интро-визардов для публикуемых SillyTavern-карточек.
  *
- * Требует TavernHelper (JS-Slash-Runner) 4.x. Загружается лоадером из карточки
- * (loader/loader-template.js), сам живёт на GitHub и обновляется автоматически.
+ * Требует TavernHelper (JS-Slash-Runner) 4.x. Загружается скриптом-ссылкой из
+ * карточки (см. bots/seraphina.js) или инлайн-бандлом dist/engine-inline.mjs;
+ * живёт в этом репо и обновляется автоматически.
  *
  * Архитектура v2: интро-визард живёт ПЕРВЫМ сообщением чата навсегда
  * (скрыто из контекста: is_hidden), выбранное приветствие добавляется
@@ -14,7 +15,7 @@
  * Версия должна совпадать с engine/version.json.
  */
 
-const ENGINE_VERSION = '0.4.2';
+const ENGINE_VERSION = '0.4.3';
 
 /** Маркер, по которому движок узнаёт своё интро-сообщение в чате. */
 const MARKER = 'data-ahcore="1"';
@@ -234,34 +235,6 @@ function buildGreetingList(config, swipes, lang) {
 }
 
 //----------------------------------------------------------------------------------------------------------------------
-// Тема: наследуем SmartTheme + акценты из конфига
-//----------------------------------------------------------------------------------------------------------------------
-
-/** Читает CSS-переменные темы из родительского документа (iframe same-origin). */
-function readTheme() {
-    let cs = null;
-    try {
-        cs = getComputedStyle(window.parent.document.documentElement);
-    } catch { /* ignore */ }
-    const get = (name, fallback) => {
-        try {
-            const v = (cs?.getPropertyValue(name) ?? '').trim();
-            return v || fallback;
-        } catch {
-            return fallback;
-        }
-    };
-    return {
-        text: get('--SmartThemeBodyColor', '#dddddd'),
-        quote: get('--SmartThemeQuoteColor', '#8b6fc9'),
-        em: get('--SmartThemeEmColor', '#c9a86f'),
-        border: get('--SmartThemeBorderColor', 'rgba(128,128,128,.35)'),
-        blurTint: get('--SmartThemeBlurTintColor', '#1a1a22'),
-        font: get('--SmartThemeFontName', 'system-ui, sans-serif'),
-    };
-}
-
-//----------------------------------------------------------------------------------------------------------------------
 // Рантайм визарда внутри iframe-сообщения (самодостаточный, внедряется как исходник)
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -278,6 +251,24 @@ function AHCORE_MESSAGE_RUNTIME() {
 
     // Индекс открытой панели подсмотра (кнопка «Подсмотреть» на карточках выбора).
     let peekIndex = null;
+
+    // Busy-флаг финала: finalize() асинхронен (createChatMessages), повторный клик
+    // до записи completed дублировал бы приветствие. Гасится при ошибке (retry).
+    let finalizing = false;
+
+    // Компиляция template.render кэшируется: без кэша new Function дёргается
+    // на каждый рендер (каждый шаг, каждый тоггл подсмотра).
+    let customRenderFn;
+    const getCustomRender = () => {
+        if (customRenderFn !== undefined) return customRenderFn;
+        try {
+            customRenderFn = new Function(`return (${D.template.render})`)();
+        } catch (e) {
+            console.error('[AlhenaCore] template.render compile failed', e);
+            customRenderFn = null;
+        }
+        return customRenderFn;
+    };
 
     //----------------------------------------------------------------- when-условия
     // when сериализуется движком в строку (функция не переживает JSON) — восстанавливаем.
@@ -386,14 +377,26 @@ function AHCORE_MESSAGE_RUNTIME() {
     //----------------------------------------------------------------- шаблоны
     function progressHtml(stepIndex) {
         if (!D.showProgress || D.steps.length < 2) return '';
-        const cur = stepIndex + 1;
-        const dots = D.steps.map((s, i) =>
-            `<span class="ah-dot${i === stepIndex ? ' ah-dot--cur' : (i < stepIndex ? ' ah-dot--done' : '')}"></span>`).join('');
-        return `<div class="ah-progress"><span class="ah-progress__label">${esc(progressLabel(cur, D.steps.length))}</span>${dots}</div>`;
+        const visibleIdx = [];
+        for (let i = 0; i < D.steps.length; i++) {
+            if (whenVisible(D.steps[i], readState().answers ?? {}, readState().vars ?? {})) visibleIdx.push(i);
+        }
+        // Нет видимых шагов — прогресс не рисуем (рендер уйдёт в хэдер/финал).
+        if (visibleIdx.length === 0) return '';
+        // «3 / 3» считаем по видимым шагам: скрытые when-условием не показываются
+        // и не должны завышать счётчик.
+        const pos = visibleIdx.indexOf(stepIndex);
+        const cur = pos >= 0 ? pos + 1 : visibleIdx.length;
+        const dots = visibleIdx.map((i) =>
+            `<span class="ah-dot${i === stepIndex ? ' ah-dot--cur' : (visibleIdx.indexOf(i) < visibleIdx.indexOf(stepIndex) ? ' ah-dot--done' : '')}"></span>`).join('');
+        return `<div class="ah-progress"><span class="ah-progress__label">${esc(progressLabel(cur, visibleIdx.length))}</span>${dots}</div>`;
     }
 
-    function skipBtnHtml() {
-        return D.skip ? `<button class="ah-btn ah-btn--ghost" data-action="skip">${esc(D.strings.skip)}</button>` : '';
+    /** Кнопка «Пропустить» (если шаг помечен skippable: false — не показываем). */
+    function skipBtnHtml(step) {
+        if (D.skip === false) return '';
+        if (step && step.skippable === false) return '';
+        return `<button class="ah-btn ah-btn--ghost" data-action="skip">${esc(D.strings.skip)}</button>`;
     }
 
     /** Кнопка подсмотра (только у вариантов с конкретным приветствием). */
@@ -425,7 +428,7 @@ ${progressHtml(stepIndex)}
 </header>
 <div class="ah-body">${bodyHtml ?? ''}</div>
 <footer class="ah-footer">
-  ${skipBtnHtml()}
+  ${skipBtnHtml(step)}
   <button class="ah-btn ah-btn--primary" data-action="next">${esc(D.strings.next)}</button>
 </footer>`;
     }
@@ -449,7 +452,7 @@ ${progressHtml(stepIndex)}
 </header>
 <div class="ah-grid">${cards}</div>
 ${peekPanelHtml()}
-<footer class="ah-footer">${skipBtnHtml()}</footer>`;
+<footer class="ah-footer">${skipBtnHtml(step)}</footer>`;
     }
 
     function renderChooser() {
@@ -489,8 +492,10 @@ ${peekPanelHtml()}
 
     /** Кастомный шаблон бота: render(ctx) → html. Экшены биндятся по data-атрибутам. */
     function renderCustom(step, stepIndex, st) {
-        const factory = new Function(`return (${D.template.render})`);
-        const render = factory();
+        const render = getCustomRender();
+        if (typeof render !== 'function') {
+            return `<div class="ah-error">${esc(D.strings.noEngine)}</div>`;
+        }
         const ctx = {
             step, stepIndex, steps: D.steps, greetings: D.greetings, answers: st.answers ?? {},
             lang: D.lang, strings: D.strings,
@@ -529,7 +534,7 @@ ${peekPanelHtml()}
             }
         }
         const next = nextVisibleStep(fromIndex, st);
-        if (next == null) return finalize(st.completed ? st.greeting ?? 0 : 0);
+        if (next == null) return finalize(0);
         return showStep(next);
     }
 
@@ -576,16 +581,25 @@ ${peekPanelHtml()}
      * интро-сообщение остаётся первым — скрытым из контекста — и превращается в хэдер.
      */
     async function finalize(greetingIndex) {
-        const st = readState();
-        const swipes = Array.isArray(st.original_swipes) && st.original_swipes.length
-            ? st.original_swipes
-            : [D.original_greeting];
-        const idx = Math.max(0, Math.min(greetingIndex, swipes.length - 1));
-        const text = swipes[idx] ?? '';
-        await createChatMessages([{ role: 'assistant', message: text }], { insert_at: 'end' });
-        const gid = getLastMessageId();
-        writeState({ completed: true, greeting: idx, greeting_message_id: gid, screen: null });
-        render();
+        // Финал асинхронен (createChatMessages): повторный клик до записи completed
+        // вставлял бы приветствие второй раз. finalizing гасит дубли; при ошибке
+        // флаг сбрасывается — юзер может нажать снова.
+        if (finalizing) return;
+        finalizing = true;
+        try {
+            const st = readState();
+            const swipes = Array.isArray(st.original_swipes) && st.original_swipes.length
+                ? st.original_swipes
+                : [D.original_greeting];
+            const idx = Math.max(0, Math.min(greetingIndex, swipes.length - 1));
+            const text = swipes[idx] ?? '';
+            await createChatMessages([{ role: 'assistant', message: text }], { insert_at: 'end' });
+            const gid = getLastMessageId();
+            writeState({ completed: true, greeting: idx, greeting_message_id: gid, screen: null });
+            render();
+        } finally {
+            finalizing = false;
+        }
     }
 
     //----------------------------------------------------------------- события
@@ -598,7 +612,13 @@ ${peekPanelHtml()}
             const step = D.steps[i];
             return advance(i + 1, step?.goto, st);
         }
-        if (action === 'choose') return chooseOption(D.steps[st.step ?? 0], el.dataset.option);
+        if (action === 'choose') {
+            // Клампим индекс как в render(): конфиг мог сжаться mid-wizard.
+            const i = Math.max(0, Math.min(st.step ?? 0, D.steps.length - 1));
+            const step = D.steps[i];
+            if (!step) return render();
+            return chooseOption(step, el.dataset.option);
+        }
         if (action === 'skip') return doSkip();
         if (action === 'choose-greeting') return finalize(Number(el.dataset.index));
         if (action === 'peek') {
@@ -637,17 +657,16 @@ ${peekPanelHtml()}
                 // или конфиг обновился), — переезжаем на первый видимый дальше.
                 if (!whenVisible(D.steps[i], st.answers ?? {}, st.vars ?? {})) {
                     const next = nextVisibleStep(i, st);
-                    if (next == null || next !== i) {
-                        // скрытые шаги проскакиваем молча (без записи в state на случай,
-                        // когда видимых не осталось — тогда просто показываем финал ниже)
-                        const target = next ?? D.steps.length - 1;
-                        if (next == null) {
-                            renderHeader({ ...st, greeting: st.greeting ?? 0 });
-                            return;
-                        }
-                        i = target;
-                        writeState({ step: i });
+                    if (next == null) {
+                        // Видимых шагов не осталось — финализируем state (не только рендер
+                        // хэдера: future-слои читают completed, а не рисуют его).
+                        const gid = Number.isInteger(st.greeting) ? st.greeting : 0;
+                        writeState({ completed: true, greeting: gid, screen: null });
+                        renderHeader({ ...st, greeting: gid, completed: true });
+                        return;
                     }
+                    i = next;
+                    writeState({ step: i });
                 }
                 const step = D.steps[i];
                 if (D.template?.render) html = renderCustom(step, i, st);
@@ -666,6 +685,15 @@ ${peekPanelHtml()}
     app.addEventListener('click', (e) => {
         const el = e.target.closest('[data-action]');
         if (!el || !app.contains(el)) return;
+        onAction(el).catch((err) => console.error('[AlhenaCore]', err));
+    });
+
+    // Клавиатура: карточки имеют role="button" tabindex="0" — Enter/Space жмут их.
+    app.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        const el = e.target.closest('[data-action]');
+        if (!el || !app.contains(el)) return;
+        e.preventDefault();
         onAction(el).catch((err) => console.error('[AlhenaCore]', err));
     });
 
@@ -738,7 +766,7 @@ const BASE_CSS = `
  * триггер спрятан в комментарии.
  */
 function buildIntroFragment(config, ctx) {
-    const { lang, greetings, originalGreeting, originalSwipes, originalSwipesInfo } = ctx;
+    const { lang, greetings, originalGreeting, originalSwipes } = ctx;
 
     const data = {
         lang,
@@ -750,7 +778,6 @@ function buildIntroFragment(config, ctx) {
         greetings,
         original_greeting: originalGreeting,
         original_swipes: originalSwipes,
-        original_swipes_info: originalSwipesInfo ?? null,
         template: null,
         strings: {
             next: ctx.t('next'),
@@ -773,7 +800,6 @@ function buildIntroFragment(config, ctx) {
     // ВАЖНО: JSON.stringify молча выкидывает функции, поэтому когда берём из ИСХОДНОГО
     // config и конвертируем .toString() в сериализуемую копию.
     const serializable = JSON.parse(JSON.stringify(data));
-    serializable.template = null;
     if (config.template) {
         serializable.template = {
             css: typeof config.template.css === 'string' ? config.template.css : '',
@@ -804,9 +830,14 @@ function buildIntroFragment(config, ctx) {
     ].join('\n');
 }
 
-/** Оборачивает фрагмент в 4-бэктиковый код-блок (внутри допустимы ```). */
+/**
+ * Оборачивает фрагмент в код-блок. Фенс из 4 бэктиков терпит ``` внутри, но
+ * строка из 4+ бэктиков в тексте приветствия его бы сломала — режем такие серии
+ * до трёх ( markdown-рендер всё равно схлопнет их в текст).
+ */
 function wrapCodeBlock(fragment) {
-    return '````\n' + fragment + '\n````';
+    const safe = fragment.replace(/`{4,}/g, '```');
+    return '````\n' + safe + '\n````';
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -871,17 +902,33 @@ function isGroupChat() {
 // движок запущен и ссылкой, и встроенным скриптом) прочитали бы state.pending
 // ДО его установки (pending пишется после await getChatMessages) и оба бы
 // запустили startIntro. Модуль-глобал блокирует вход до первого await.
+// Второй check не выбрасывается, а ставится в очередь: CHAT_CHANGED другого
+// чата, пришедший посреди текущего check, иначе остался бы без проверки до
+// следующего события.
 let CHECK_IN_FLIGHT = false;
+let CHECK_QUEUED = false;
 
 async function checkAndStart(ctx) {
-    if (CHECK_IN_FLIGHT) return; // параллельный check уже идёт
+    if (CHECK_IN_FLIGHT) {
+        CHECK_QUEUED = true; // выполняем сразу после текущего
+        return;
+    }
     CHECK_IN_FLIGHT = true;
     try {
         await checkAndStartInner(ctx);
     } finally {
         CHECK_IN_FLIGHT = false;
+        if (CHECK_QUEUED) {
+            CHECK_QUEUED = false;
+            setTimeout(() => checkAndStart(ctx).catch((e) => console.error('[AlhenaCore] check failed', e)), 0);
+        }
     }
 }
+
+/** TTL флага pending: если setChatMessages упал или вкладка умерла между двумя
+ * записями состояния, pending остаётся навсегда и визард никогда не стартует.
+ * Через 30 с pending считаем протухшим и пересобираем интро заново. */
+const PENDING_TTL_MS = 30_000;
 
 async function checkAndStartInner(ctx) {
     if (isGroupChat()) return;
@@ -890,22 +937,28 @@ async function checkAndStartInner(ctx) {
     if (chatLen === 0) return;
 
     const m0 = await getFirstMessage();
-    if (!m0 || m0.is_user) return;
+    if (!m0 || m0.role === 'user') return; // TH отдаёт role; поля is_user у message нет
     // Маркер ищем с fallback на сырой mes: TH выдаёт message:'' у скрытых сообщений.
     const m0Text = await getIntroMessageText(m0);
     const marker = m0Text.includes(MARKER);
 
     const state = readState();
-    // ВАЖНО: getChatMessages возвращает нормализованные объекты с полем `message`
-    // (не сырое `mes` чата), а у скрытых сообщений message пуст — см. getIntroMessageText.
     if (marker) return; // iframe визарда уже отрисован
     if (state?.completed) return;
-    if (state?.pending) return; // старт ещё идёт — не вмешиваемся
+    if (state?.pending && !pendingIsStale(state)) return; // старт ещё идёт — не вмешиваемся
     // state.started без маркера: юзер удалил/отредактировал интро — пересобираем ниже.
 
     if (chatLen > 1) return; // не свежий чат — не вмешиваемся
 
     await startIntro(ctx, m0);
+}
+
+function pendingIsStale(state) {
+    if (!state?.pending) return false;
+    const ts = Number(state.pending_at ?? 0);
+    // Без pending_at (старое состояние) считаем протухшим сразу — маркера нет,
+    // значит прошлый старт не завершился.
+    return !ts || (Date.now() - ts) > PENDING_TTL_MS;
 }
 
 /**
@@ -928,9 +981,6 @@ async function startIntro(ctx, m0) {
     const swipes = saved
         ? state.original_swipes
         : thSwipes;
-    const swipesInfo = saved
-        ? (Array.isArray(state.original_swipes_info) && state.original_swipes_info.length ? state.original_swipes_info : null)
-        : (Array.isArray(m0.swipes_info) && m0.swipes_info.length ? m0.swipes_info : null);
 
     const greetings = buildGreetingList(config, swipes, lang);
 
@@ -940,6 +990,7 @@ async function startIntro(ctx, m0) {
         started: true,
         completed: false,
         pending: true, // защита от гонки двойного CHAT_CHANGED (снимается после включения интро)
+        pending_at: Date.now(), // TTL для recovery: pending без маркера через TTL — протухший
         step: 0,
         screen: null,
         answers: {},
@@ -947,7 +998,6 @@ async function startIntro(ctx, m0) {
         original_saved: true,
         original_greeting: swipes[0],
         original_swipes: swipes,
-        original_swipes_info: swipesInfo,
         greeting: null,
         greeting_message_id: null,
     });
@@ -958,17 +1008,23 @@ async function startIntro(ctx, m0) {
         greetings,
         originalGreeting: swipes[0],
         originalSwipes: swipes,
-        originalSwipesInfo: swipesInfo,
     });
     const html = wrapCodeBlock(fragment);
-    await setChatMessages([{
-        message_id: 0,
-        swipes: [html],
-        swipe_id: 0,
-        is_hidden: true, // исключаем HTML из контекста
-        // swipeable:false — нативное скрытие свайпов у интро (как у welcome-экрана ST)
-        swipes_info: [{ swipeable: false }],
-    }]);
+    try {
+        await setChatMessages([{
+            message_id: 0,
+            swipes: [html],
+            swipe_id: 0,
+            is_hidden: true, // исключаем HTML из контекста
+            // swipeable:false — нативное скрытие свайпов у интро (как у welcome-экрана ST)
+            swipes_info: [{ swipeable: false }],
+        }]);
+    } catch (e) {
+        // Сброс pending: иначе визард в этом чате навсегда заблокирован
+        // (checkAndStartInner молча выходит по state.pending).
+        patchState({ pending: false, error: `startIntro failed: ${e?.message ?? e}` });
+        throw e;
+    }
     patchState({ pending: false });
 }
 //----------------------------------------------------------------------------------------------------------------------
@@ -979,7 +1035,8 @@ function registerRestartButton(ctx) {
     try {
         const name = ctx.t('restart');
         appendInexistentScriptButtons([{ name, visible: true }]);
-        eventOnButton(name, () => {
+        // eventOnButton deprecated в TH: рекомендуется eventOn(getButtonEvent(name), cb).
+        eventOn(getButtonEvent(name), () => {
             restartIntro(ctx).catch((e) => console.error('[AlhenaCore] restart failed', e));
         });
     } catch (e) {
@@ -1003,7 +1060,7 @@ async function restartIntro(ctx) {
             const expected = Array.isArray(state.original_swipes)
                 ? state.original_swipes[state.greeting]
                 : null;
-            if (gm && !gm.is_user && expected != null && String(gm.message) === String(expected)) {
+            if (gm && gm.role !== 'user' && expected != null && String(gm.message) === String(expected)) {
                 await deleteChatMessages([state.greeting_message_id]);
             } else {
                 console.warn('[AlhenaCore] added greeting mismatch, skipping cleanup', {
@@ -1018,7 +1075,7 @@ async function restartIntro(ctx) {
     }
 
     const m0 = await getFirstMessage();
-    if (!m0 || m0.is_user) return;
+    if (!m0 || m0.role === 'user') return;
     // startIntro переиспользует сохранённые приветствия (original_saved) и
     // пересобирает фрагмент свежим кодом движка — iframe перезапускается.
     await startIntro(ctx, m0);
@@ -1050,7 +1107,7 @@ export async function boot(rawConfig, meta = {}) {
 
     console.info(`[AlhenaCore ${ENGINE_VERSION}] boot "${config.bot_id}" (lang=${lang})`);
 
-    if (config.restartButton !== false) registerRestartButton(ctx);
+    if (config.restartButton) registerRestartButton(ctx);
 
     const check = () => checkAndStart(ctx).catch((e) => console.error('[AlhenaCore] check failed', e));
 

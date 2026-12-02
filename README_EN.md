@@ -75,15 +75,22 @@ import 'https://cdn.jsdelivr.net/gh/AlhenaaS/st-ah-core@main/bots/<your-bot>.js'
 
 4. Save the card, export the PNG, test on a new chat.
 
+> 💡 jsDelivr caches the config file in the user's browser for up to 7 days. If you
+> edit `bots/<your-bot>.js` and want the change to land immediately — update the line
+> in the card, appending `?v=2` to the URL (any new number busts the cache). The
+> engine updates itself: the config has a built-in cache-buster driven by
+> `engine/version.json`.
+
 Config fixes are **pushes to the repo** — the published card never changes: users
 pick updates up on their next tavern visit.
 
 ### Option 2 — autonomous (offline / privacy-minded users)
 
-Put **two** scripts from `dist/` into the card:
+Put **two** scripts into the card:
 
-1. `engine-inline.mjs` — the whole engine (exposes `window.AHCORE_BOOT`);
-2. `bots/<your-bot>.autonomous.js` — the config + the `window.AHCORE_BOOT(config)` call.
+1. `dist/engine-inline.mjs` — the whole engine (exposes `window.AHCORE_BOOT`);
+2. `bots/<your-bot>.autonomous.js` — the config + the `window.AHCORE_BOOT(config)`
+   call (copy `bots/seraphina.autonomous.js` and replace the config).
 
 Order doesn't matter (the config waits up to 10 s for the engine). Nothing is fetched
 from the network. If both options are enabled at once, there is no double start
@@ -105,10 +112,13 @@ st-ah-core/
 │   ├── seraphina.autonomous.js ← bot config (autonomous scheme)
 │   └── example/config.js       ← extended sample
 ├── dist/
-│   ├── engine-inline.mjs       ← built by tools/build-dist.mjs
-│   └── combined-test.js        ← test build (engine+config in one script)
-├── loader/link.js
-└── README.md
+│   └── engine-inline.mjs       ← built by tools/build-dist.mjs
+├── tools/
+│   ├── build-dist.mjs          ← dist rebuild
+│   └── dev-server.mjs          ← local testing without GitHub (port 8123)
+├── CHANGELOG.md
+├── README.md
+└── README_EN.md
 ```
 
 A push to `main` ships to users on their next tavern visit (the link pulls `@main`).

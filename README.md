@@ -84,10 +84,11 @@ import 'https://cdn.jsdelivr.net/gh/AlhenaaS/st-ah-core@main/bots/<твой-бо
 
 ### Вариант 2 — автономный (без сети, для мнительных юзеров)
 
-В карточку кладутся **два** скрипта из папки `dist/`:
+В карточку кладутся **два** скрипта:
 
-1. `engine-inline.mjs` — движок целиком (кладёт `window.AHCORE_BOOT`);
-2. `bots/<твой-бот>.autonomous.js` — конфиг + вызов `window.AHCORE_BOOT(config)`.
+1. `dist/engine-inline.mjs` — движок целиком (кладёт `window.AHCORE_BOOT`);
+2. `bots/<твой-бот>.autonomous.js` — конфиг + вызов `window.AHCORE_BOOT(config)`
+   (скопируй `bots/seraphina.autonomous.js` и замени конфиг).
 
 Порядок включения не важен (конфиг ждёт движок до 10 с). Ничего не качается из сети.
 При включённых обоих вариантах двойного запуска не будет (повторный `boot()`
@@ -109,10 +110,13 @@ st-ah-core/
 │   ├── seraphina.autonomous.js← конфиг бота (автономная схема)
 │   └── example/config.js      ← расширенный образец
 ├── dist/
-│   ├── engine-inline.mjs      ← собирается tools/build-dist.mjs
-│   └── combined-test.js       ← тестовая сборка «движок+конфиг одним скриптом»
-├── loader/link.js
-└── README.md
+│   └── engine-inline.mjs      ← собирается tools/build-dist.mjs
+├── tools/
+│   ├── build-dist.mjs         ← пересборка dist
+│   └── dev-server.mjs         ← локальный тест без GitHub (порт 8123)
+├── CHANGELOG.md
+├── README.md
+└── README_EN.md
 ```
 
 Пуш в ветку `main` — юзеры получат обновление после следующего захода в таверну

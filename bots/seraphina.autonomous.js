@@ -76,5 +76,10 @@ it lives in tree sap, in dew, in the attentive gaze of your healer.</p>
         console.warn('[AlhenaCore] движок (скрипт 1) не найден — карточка работает как обычный бот');
         return;
     }
-    await window.AHCORE_BOOT(AHCORE_CONFIG, { engineVersion: 'inline' });
+    try {
+        await window.AHCORE_BOOT(AHCORE_CONFIG, { engineVersion: 'inline' });
+    } catch (e) {
+        // Без catch ошибка конфига стала бы unhandled rejection: визард молча не стартует.
+        console.error('[AlhenaCore] boot failed:', e);
+    }
 })();

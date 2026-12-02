@@ -1,7 +1,9 @@
 /**
- * Сборка автономных бандлов для карточек:
- *   dist/engine-inline.mjs      — движок + экспорт boot в window (для варианта «движок в карточке»)
- *   dist/bots/<bot_id>.autonomous.mjs — конфиг бота + вызов window.AHCORE_BOOT
+ * Сборка автономного бандла для карточек:
+ *   dist/engine-inline.mjs — движок + экспорт boot в window (вариант «движок в карточке»).
+ *
+ * Автономные конфиги ботов живут в bots/<bot>.autonomous.js — они НЕ бандлятся,
+ * а кладутся в карточку вторым скриптом рядом с engine-inline.mjs.
  *
  * Использование: node tools/build-dist.mjs
  */
