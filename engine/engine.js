@@ -764,9 +764,11 @@ function buildIntroFragment(config, ctx) {
     };
 
     // `<` экранируем, чтобы пользовательские тексты не сломали `<script>`-тег.
-    // when-условия (функции) и template.render JSON не переживают — сериализуем их в строки:
+    // when-функции и template.render JSON не переживают — сериализуем их в строки:
     // в рантайме они восстанавливаются через new Function (см. AHCORE_MESSAGE_RUNTIME).
-    const serializable = structuredClone(data);
+    // ВАЖНО: JSON.stringify молча выкидывает функции, поэтому когда берём из ИСХОДНОГО
+    // config и конвертируем .toString() в сериализуемую копию.
+    const serializable = JSON.parse(JSON.stringify(data));
     serializable.template = null;
     if (config.template) {
         serializable.template = {
@@ -774,12 +776,16 @@ function buildIntroFragment(config, ctx) {
             render: typeof config.template.render === 'function' ? config.template.render.toString() : null,
         };
     }
-    for (const step of serializable.steps) {
-        if (typeof step.when === 'function') step.when = step.when.toString();
-        for (const option of step.options ?? []) {
-            if (typeof option.when === 'function') option.when = option.when.toString();
-        }
-    }
+    (config.steps ?? []).forEach((step, i) => {
+        const dst = serializable.steps?.[i];
+        if (!dst) return;
+        if (typeof step.when === 'function') dst.when = step.when.toString();
+        (step.options ?? []).forEach((opt, j) => {
+            if (typeof opt?.when === 'function' && dst.options?.[j]) {
+                dst.options[j].when = opt.when.toString();
+            }
+        });
+    });
     const payload = JSON.stringify(serializable).replace(/</g, '\\u003c');
     const css = BASE_CSS + (config.template?.css ?? '');
 
