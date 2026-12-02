@@ -14,7 +14,7 @@
  * Версия должна совпадать с engine/version.json.
  */
 
-const ENGINE_VERSION = '0.3.3';
+const ENGINE_VERSION = '0.4.0';
 
 /** Маркер, по которому движок узнаёт своё интро-сообщение в чате. */
 const MARKER = 'data-ahcore="1"';
@@ -275,6 +275,24 @@ function AHCORE_MESSAGE_RUNTIME() {
     // Индекс открытой панели подсмотра (кнопка «Подсмотреть» на карточках выбора).
     let peekIndex = null;
 
+    //----------------------------------------------------------------- when-условия
+    // when сериализуется движком в строку (функция не переживает JSON) — восстанавливаем.
+    // Сигнатура: when(answers, vars) → boolean. answers/vars — из ahcore-состояния.
+    const reviver = (src) => {
+        try { return new Function(`return (${src})`)(); } catch { return null; }
+    };
+    for (const step of D.steps) {
+        if (typeof step.when === 'string') step.when = reviver(step.when);
+        for (const option of step.options ?? []) {
+            if (typeof option.when === 'string') option.when = reviver(option.when);
+        }
+    }
+    /** Виден ли шаг/опция при текущих answers/vars: when() === false → скрыть. */
+    const whenVisible = (item, answers, vars) => {
+        if (typeof item.when !== 'function') return true;
+        try { return Boolean(item.when(answers ?? {}, vars ?? {})); } catch { return true; }
+    };
+
     //----------------------------------------------------------------- утилиты
     // Сущности собираются конкатенацией: пайплайн рендера сообщения декодирует
     // HTML-entities в код-блоке, и литеральные entity-строки в исходнике ломались.
@@ -408,8 +426,10 @@ ${progressHtml(stepIndex)}
 </footer>`;
     }
 
-    function renderChoice(step, stepIndex) {
-        const cards = step.options.map((o) => `
+    function renderChoice(step, stepIndex, st) {
+        // Опции с when === false не показываются.
+        const visibleOptions = step.options.filter((o) => whenVisible(o, st.answers, st.vars));
+        const cards = visibleOptions.map((o) => `
   <div class="ah-card" data-action="choose" data-option="${esc(o.id)}" role="button" tabindex="0">
     ${peekBtnHtml(o.greeting)}
     <span class="ah-card__emoji">${esc(o.emoji)}</span>
@@ -480,9 +500,33 @@ ${peekPanelHtml()}
         return i >= 0 ? i : null;
     }
 
+    const currentAnswersVars = (st) => ({ answers: st.answers ?? {}, vars: st.vars ?? {} });
+
+    /** Первый ВИДИМЫЙ шаг от index (вперёд): when === false проскакивается. */
+    function nextVisibleStep(index, st) {
+        const { answers, vars } = currentAnswersVars(st);
+        for (let i = index; i < D.steps.length; i++) {
+            if (whenVisible(D.steps[i], answers, vars)) return i;
+        }
+        return null; // видимых шагов дальше нет → финал
+    }
+
     async function showStep(index) {
         writeState({ step: index, screen: null });
         render();
+    }
+
+    /** Прыжок на следующий видимый шаг (или финал), с учётом явного goto. */
+    async function advance(fromIndex, gotoId, st) {
+        if (gotoId) {
+            const target = stepIndexById(gotoId);
+            if (target != null && whenVisible(D.steps[target], st.answers ?? {}, st.vars ?? {})) {
+                return showStep(target);
+            }
+        }
+        const next = nextVisibleStep(fromIndex, st);
+        if (next == null) return finalize(st.completed ? st.greeting ?? 0 : 0);
+        return showStep(next);
     }
 
     async function chooseOption(step, optionId) {
@@ -503,13 +547,16 @@ ${peekPanelHtml()}
             } catch (e) { console.error('[AlhenaCore] persona apply failed', e); }
         }
         if (Number.isInteger(option.greeting)) return finalize(option.greeting);
+        // goto и следующие шаги фильтруются по when с УЖЕ обновлёнными answers.
+        const updated = { ...st, answers, vars };
+        const fromIndex = stepIndexById(step.id) + 1;
         if (option.goto) {
             const target = stepIndexById(option.goto);
-            if (target != null) return showStep(target);
+            if (target != null && whenVisible(D.steps[target], answers, vars)) {
+                return showStep(target);
+            }
         }
-        const nextIndex = stepIndexById(step.id) + 1;
-        if (nextIndex >= D.steps.length) return finalize(0);
-        return showStep(nextIndex);
+        return advance(fromIndex, null, updated);
     }
 
     async function doSkip() {
@@ -545,10 +592,7 @@ ${peekPanelHtml()}
         if (action === 'next') {
             const i = st.step ?? 0;
             const step = D.steps[i];
-            const target = step?.goto ? stepIndexById(step.goto) : null;
-            const nextIndex = target ?? i + 1;
-            if (nextIndex >= D.steps.length) return finalize(0);
-            return showStep(nextIndex);
+            return advance(i + 1, step?.goto, st);
         }
         if (action === 'choose') return chooseOption(D.steps[st.step ?? 0], el.dataset.option);
         if (action === 'skip') return doSkip();
@@ -584,10 +628,26 @@ ${peekPanelHtml()}
             if (st.screen === 'chooser') {
                 html = renderChooser();
             } else {
-                const i = Math.max(0, Math.min(st.step ?? 0, D.steps.length - 1));
+                let i = Math.max(0, Math.min(st.step ?? 0, D.steps.length - 1));
+                // Резюм на шаге, скрытом when-условием (answers могли измениться
+                // или конфиг обновился), — переезжаем на первый видимый дальше.
+                if (!whenVisible(D.steps[i], st.answers ?? {}, st.vars ?? {})) {
+                    const next = nextVisibleStep(i, st);
+                    if (next == null || next !== i) {
+                        // скрытые шаги проскакиваем молча (без записи в state на случай,
+                        // когда видимых не осталось — тогда просто показываем финал ниже)
+                        const target = next ?? D.steps.length - 1;
+                        if (next == null) {
+                            renderHeader({ ...st, greeting: st.greeting ?? 0 });
+                            return;
+                        }
+                        i = target;
+                        writeState({ step: i });
+                    }
+                }
                 const step = D.steps[i];
                 if (D.template?.render) html = renderCustom(step, i, st);
-                else if (step.type === 'choice') html = renderChoice(step, i);
+                else if (step.type === 'choice') html = renderChoice(step, i, st);
                 else html = renderInfo(step, i);
             }
         } catch (e) {
@@ -702,15 +762,25 @@ function buildIntroFragment(config, ctx) {
             progressOf: ctx.t('progressOf'),
         },
     };
+
+    // `<` экранируем, чтобы пользовательские тексты не сломали `<script>`-тег.
+    // when-условия (функции) и template.render JSON не переживают — сериализуем их в строки:
+    // в рантайме они восстанавливаются через new Function (см. AHCORE_MESSAGE_RUNTIME).
+    const serializable = structuredClone(data);
+    serializable.template = null;
     if (config.template) {
-        data.template = {
+        serializable.template = {
             css: typeof config.template.css === 'string' ? config.template.css : '',
             render: typeof config.template.render === 'function' ? config.template.render.toString() : null,
         };
     }
-
-    // `<` экранируем, чтобы пользовательские тексты не сломали `<script>`-тег.
-    const payload = JSON.stringify(data).replace(/</g, '\\u003c');
+    for (const step of serializable.steps) {
+        if (typeof step.when === 'function') step.when = step.when.toString();
+        for (const option of step.options ?? []) {
+            if (typeof option.when === 'function') option.when = option.when.toString();
+        }
+    }
+    const payload = JSON.stringify(serializable).replace(/</g, '\\u003c');
     const css = BASE_CSS + (config.template?.css ?? '');
 
     return [

@@ -70,6 +70,23 @@ it lives in tree sap, in dew, in the attentive gaze of your healer.</p>
                 },
             ],
         },
+        {
+            // when-условие: шаг виден только если answers.begin === 'walk' (vars.path тоже можно).
+            id: 'trail',
+            type: 'info',
+            skippable: true,
+            when: (answers, vars) => answers.begin === 'walk' || vars.path === 'walk',
+            title: { ru: 'Тропа под кронами', en: 'The trail beneath the canopy' },
+            subtitle: { ru: 'Ты выбрала прогулку — вот что ты видишь', en: 'You chose to walk — here is what you see' },
+            html: {
+                ru: `<p>Мшистая тропа ведёт между дубами-великанами. Воздух пахнет дождём и озоном,
+а где-то впереди слышится плеск — так звучит <b>Серебряный ручей</b>, граница владений Серафины.</p>
+<p><i>Пойдёшь ли ты к воде — решится уже в игре.</i></p>`,
+                en: `<p>The mossy path winds between giant oaks. The air smells of rain and ozone,
+and somewhere ahead water splashes — the <b>Silver Stream</b>, the border of Seraphina's domain.</p>
+<p><i>Whether you approach the water — that is decided in the game.</i></p>`,
+            },
+        },
     ],
     greetings: [
         { emoji: '🍵', title: { ru: 'Пробуждение у очага', en: 'Waking by the hearth' } },
