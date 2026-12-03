@@ -284,6 +284,22 @@ The engine is a thin host: intro start (`is_hidden`/marker), state in chat
 variables, the finale (greeting insertion), restart and a built-in fallback.
 The whole UI lives in the template.
 
+### Fullscreen mode (0.6.0)
+
+The intro message expands to the **full viewport**: the engine pulls it out of
+the chat column (`position:fixed; inset:0`) and stretches the iframe to 100%.
+The engine provides only this surface — **the background, layout, modals and
+everything else are drawn by the template** across the whole canvas:
+
+- scenes use `min-height: 100vh` (content centers vertically);
+- the page background lives in the `body` of your `index.html` (the engine
+  paints nothing);
+- modals/overlays are yours: they render inside the iframe, no escaping needed;
+- after the finale the engine returns the message to the chat flow (header mode).
+
+Reference: `vlad/` in [st-ah-templates](https://github.com/AlhenaaS/st-ah-templates) —
+a gothic wizard with a blood moon, canvas pen signature and WebAudio ambient.
+
 ### Format
 
 One file `<bot>/index.html`: `<style>` + markup + `<script>` defining

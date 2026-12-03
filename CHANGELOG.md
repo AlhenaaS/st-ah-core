@@ -2,6 +2,40 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [0.6.0] — 2026-12-03
+
+### Added — полноэкранный режим интро
+- **Fullscreen-интро**: сообщение с маркером движка выходит из колонки чата
+  (`position:fixed; inset:0`) и занимает весь вьюпорт; iframe растягивается на
+  100%. Архитектурно движок даёт **только поверхность** — фон, компоновку,
+  модалки и всё остальное рисует шаблон на всём полотне (дизайн-принцип:
+  движок не красит и не меряет ничего, кроме факта fullscreen).
+- **Header-mirror**: рантайм фрагмента вешает `ah-mode-header` на `#ahcore-app`
+  внутри iframe; MutationObserver на `#chat` зеркалит класс на наружный `.mes`,
+  чтобы хэдер завершённого чата **возвращался в поток** (иначе он оставался
+  fullscreen-сообщением). Работает и на резюме после F5.
+- **Fullbleed-гайд для шаблонов**: сцены `min-height:100vh`, фон `body` — на
+  всём полотне (референс — vlad-nyx в st-ah-templates).
+
+### Fixed
+- **Fullscreen схлопывал iframe до 150px**: `.mes` — flex-строка с
+  `align-items: flex-start`; `height:100%` детей без `align-items: stretch`
+  не резолвился. Живьём: iframe теперь заполняет всё между барами.
+- **Мобильный скролл в fullscreen**: TH ставит в message-iframe
+  `html,body{overflow:hidden !important}` — шаблоны перебивают двойным
+  селектором `html:root` (см. vlad); плюс `touch-action: pan-y` /
+  `overscroll-behavior: contain` на chromeless-сообщении.
+- **Превью-строка в чате** гасится и fullscreen-стилем движка (рантайм старого
+  фрагмента мог не вставить своё правило).
+
+### Changed
+- Репа шаблонов переименована: `AlhenaTemplates` → **`st-ah-templates`**
+  (GitHub + локальная папка + все ссылки: прод-конфиги seraphina/vlad,
+  dev-server, README, CHANGELOG). Старые URL GitHub редиректят.
+- Новые боты: `bots/vlad.js` (прод) и `bots/dev-vlad.js` (дев-лоадер) —
+  готический визард «Кровавый контракт» для карточки Vlad.
+- Мини-тесты дополнены sanity-проверками (`AHCORE_ROUTING` инжект, версии).
+
 ## [0.5.1] — 2026-12-03
 
 ### Fixed
