@@ -581,6 +581,9 @@ ${peekPanelHtml()}
     /** Хэдер истории: компактный след интро, остающийся в чате после выбора. */
     function renderHeader(st) {
         app.classList.add('ah-mode-header');
+        // Синхронно на .mes: fullscreen-режим (fixed-позицирование chromeless-сообщения)
+        // селектится через :not(.ah-mode-header) — без этого хэдер остался бы на весь экран.
+        try { window.frameElement?.closest('.mes')?.classList.add('ah-mode-header'); } catch { /* ignore */ }
         const g = D.greetings[st.greeting] ?? {};
         const title = g.title || D.strings.startFallback;
         app.innerHTML = `
@@ -1205,6 +1208,8 @@ function AHCORE_TEMPLATE_RUNTIME() {
      *  встроенный (emoji + заголовок + ненавязчивый hover-↺ рестарт). */
     function renderHeader(st) {
         app.classList.add('ah-mode-header');
+        // Синхронно на .mes: снимает fullscreen-режим chromeless-сообщения (см. hideMessageChrome).
+        try { window.frameElement?.closest('.mes')?.classList.add('ah-mode-header'); } catch { /* ignore */ }
         bridge.state = st; // шаблон читает актуальный greeting из B.state
         let tplHost = null;
         try {
