@@ -1702,39 +1702,19 @@ export async function boot(rawConfig, meta = {}) {
         console.warn('[AlhenaCore] CHAT_CHANGED subscription failed', e);
     }
 
-    // Полноэкранный режим: движок сам держит fullscreen-стиль в родителе и следит
-    // за режимом интро-сообщения. Рантайм фрагмента вешает ah-mode-header на
-    // #ahcore-app ВНУТРИ iframe при финале/резюме — класс недоступен снаружи,
-    // поэтому режиме синхронизируем по факту: observer смотрит классы app'а всех
-    // ahcore-iframe и зеркалит ah-mode-header на их .mes. Стиль перезаписывается
-    // при каждом boot (правила движка меняются между версиями).
+    // Полноэкранный режим: движок даёт ТОЛЬКО возможность — сообщение с маркером
+    // выходит из колонки чата и занимает весь вьюпорт (inset:0), iframe растягивается.
+    // Всё остальное (фон, модалки, компоновка) — забота шаблона: он рисует в iframe
+    // на всю эту площадь. Рантайм фрагмента вешает ah-mode-header на #ahcore-app
+    // ВНУТРИ iframe при финале/резюме — observer зеркалит его на .mes, чтобы хэдер
+    // вернулся в поток чата.
     try {
         const pdoc = window.parent.document;
-        // Нижняя граница fullscreen: панель ввода ST (#form_sheld / .send_form) живёт
-        // поверх #chat — 100vh её накрывал, кнопки футера оказывались под ней.
-        // Меряем фактическую высоту панели + топ-бара и кладём в CSS-переменные.
-        const measureBars = () => {
-            try {
-                const topBar = pdoc.getElementById('top-bar');
-                const form = pdoc.getElementById('form_sheld')
-                    ?? pdoc.querySelector('.send_form')
-                    ?? pdoc.querySelector('#send_but')?.closest('form');
-                const topH = topBar ? topBar.getBoundingClientRect().height : 35;
-                const formH = form ? form.getBoundingClientRect().height : 60;
-                const rootEl = pdoc.documentElement;
-                rootEl.style.setProperty('--ahTopBarH', `${Math.round(topH)}px`);
-                rootEl.style.setProperty('--ahInputH', `${Math.round(formH)}px`);
-            } catch { /* ignore */ }
-        };
-        measureBars();
-        // Панель меняет высоту (фокус на инпуте на мобиле поднимает клавиатуру и т.п.).
-        window.setInterval(measureBars, 2000);
         const FULLSCREEN_CSS = [
             '.mes.ahcore-chromeless:not(.ah-mode-header){'
-            + 'position:fixed;left:0;right:0;top:var(--ahTopBarH,35px);bottom:var(--ahInputH,60px);'
-            + 'max-width:100vw !important;margin:0 !important;'
-            + 'padding:0 !important;z-index:50;background:var(--SmartThemeBlurTintColor,#111);'
-            + 'align-items:stretch !important;' /* .mes — flex row c align-start: 100%-высоты детей не работают без stretch */
+            + 'position:fixed;inset:0;max-width:100vw !important;margin:0 !important;'
+            + 'padding:0 !important;z-index:50;'
+            + 'align-items:stretch !important;' /* .mes — flex row c align-start: дети не растягиваются без этого */
             + '}',
             '.mes.ahcore-chromeless:not(.ah-mode-header) .mes_text{'
             + 'padding:0 !important;width:100%;height:100%;max-width:none !important;overflow:hidden;}',
@@ -1742,10 +1722,7 @@ export async function boot(rawConfig, meta = {}) {
             '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render iframe{'
             + 'width:100% !important;height:100% !important;'
             + 'border:none !important;display:block !important;}',
-            // Мобильные: тач-скролл должен работать ВНУТРИ fullscreen-сообщения —
-            // запрещаем перехват жестов чатом и оставляем прокрутку самому iframe.
-            '.mes.ahcore-chromeless:not(.ah-mode-header){overscroll-behavior:contain;touch-action:pan-y;}',
-            // Превью-строка гасится и здесь (рантайм старого фрагмента мог не вставить).
+            // Превью-строка гасится (рантайм старого фрагмента мог не вставить правило).
             '.mes.ahcore-chromeless .mes_text > p:has(+ .TH-render){display:none !important;}',
         ].join('');
         const fsStyleId = 'ahcore-fullscreen-style';
