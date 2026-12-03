@@ -5,8 +5,8 @@
  *  Карточка такого бота содержит ровно одну строку-скрипт:
  *    import 'https://cdn.jsdelivr.net/gh/AlhenaaS/st-ah-core@main/bots/seraphina.js'
  *
- *  v3: весь UI (шаги, подсмотр, chooser) живёт в шаблоне из репы AlhenaTemplates
- *  (AlhenaTemplates/seraphina/index.html); здесь только метаданные бота и
+ *  v3: весь UI (шаги, подсмотр, chooser) живёт в шаблоне из репы st-ah-templates
+ *  (st-ah-templates/seraphina/index.html); здесь только метаданные бота и
  *  приветствий (emoji/заголовки — нужны движку для хэдера после финала и
  *  встроенного lite-fallback, если шаблон не скачался).
  *
@@ -16,7 +16,7 @@
  */
 
 const AHCORE_REPO = { user: 'AlhenaaS', name: 'st-ah-core', branch: 'main' };
-const AHCORE_TEMPLATES = { user: 'AlhenaaS', name: 'AlhenaTemplates', ref: 'main' };
+const AHCORE_TEMPLATES = { user: 'AlhenaaS', name: 'st-ah-templates', ref: 'main' };
 
 const AHCORE_CONFIG = {
     bot_id: 'seraphina-forest',

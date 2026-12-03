@@ -58,7 +58,7 @@
 - README RU/EN: таблица «кто что пишет в state» (шаблон — `screen`/`step`/
   `answers`/`vars`, движок — остальное), `vars` в ctx легаси-render, рестарт
   после финала через hover-↺ хэдера (QR-кнопка опциональна).
-- README шаблонов (AlhenaTemplates): CSS шаблона самодостаточен для превью вне
+- README шаблонов (st-ah-templates): CSS шаблона самодостаточен для превью вне
   движка; базовые правила дублируют BASE_CSS — синхронизировать вручную.
 
 ## [0.5.0] — 2026-12-03
@@ -87,10 +87,10 @@
 - **Header-режим гасит `min-height`** в поддереве шаблонного хоста: визардные
   `min-height:*vh` контейнеров шаблона растягивали iframe хэдера пустотой
   (найдено живьём, iframe 439px вместо 29px). Правило авторинга №8 в README шаблонов.
-- Репа **AlhenaTemplates** (отдельная): контракт моста в README, порт seraphina
+- Репа **st-ah-templates** (отдельная): контракт моста в README, порт seraphina
   одним `index.html` (полный паритет v2-визарда: lore → begin → trail с `when`,
   peek, chooser, рестарт, клавиатура).
-- `tools/dev-server.mjs`: раздаёт соседнюю `AlhenaTemplates` по `/templates/<bot>/…`
+- `tools/dev-server.mjs`: раздаёт соседнюю `st-ah-templates` по `/templates/<bot>/…`
   (для отладки шаблонов без пуша; CORS, no-store, traversal-guard на оба корня).
 - `template: {url, layout}` / строка-URL в конфиге; `steps`-гард пропускает v3-конфиги
   без шагов; в state пишутся `template_url`/`template_layout` (диагностика).

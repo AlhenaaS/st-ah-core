@@ -30,7 +30,7 @@ character message**, and the intro stays in the chat as a compact **story header
 > Group chats are not supported (v1).
 
 **v3 (0.5.0+): template apps.** The whole wizard UI (steps, peek, chooser) can live
-in a single HTML file from a templates repo (`AlhenaTemplates/<bot>/index.html`) —
+in a single HTML file from a templates repo (`st-ah-templates/<bot>/index.html`) —
 the engine fetches it at start, inlines it into the intro iframe and hands over a
 bridge (`AHCORE_BRIDGE`). The bot config shrinks to `bot_id` + `template.url` +
 greeting metadata. Legacy step configs (`steps` + `template.render`) keep working
@@ -144,7 +144,7 @@ or bump `?v=N` in the card.
 **Important:** when changing the engine, update both `ENGINE_VERSION` inside
 `engine.js` and `engine/version.json` — they must match.
 
-**v3 templates** live in a separate repo (`AlhenaTemplates`): see its README and the
+**v3 templates** live in a separate repo (`st-ah-templates`): see its README and the
 section below. The template URL supports tag pinning (`@v1`) — a breaking template
 change = a new tag.
 
@@ -322,12 +322,12 @@ if the hook is missing or throws, the engine renders the built-in one.
 ### Local development
 
 ```bash
-cd AlhenaCore && node tools/dev-server.mjs        # serves ../AlhenaTemplates too
+cd AlhenaCore && node tools/dev-server.mjs        # serves ../st-ah-templates too
 # in the bot config: template: { url: 'http://127.0.0.1:8123/templates/seraphina/' }
 ```
 
-Full authoring guide — `AlhenaTemplates/README.md`; live example —
-`AlhenaTemplates/seraphina/index.html`.
+Full authoring guide — `st-ah-templates/README.md`; live example —
+`st-ah-templates/seraphina/index.html`.
 
 ---
 

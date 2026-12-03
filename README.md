@@ -28,7 +28,7 @@
 > Групповые чаты не поддерживаются (v1).
 
 **v3 (0.5.0+): шаблоны-приложения.** Весь UI визарда (шаги, подсмотр, chooser) может
-жить в отдельном html-файле из репы шаблонов (`AlhenaTemplates/<bot>/index.html`) —
+жить в отдельном html-файле из репы шаблонов (`st-ah-templates/<bot>/index.html`) —
 движок скачивает его при старте, инлайнит в интро-iframe и передаёт мост
 (`AHCORE_BRIDGE`). Конфиг бота сжимается до `bot_id` + `template.url` + метаданных
 приветствий. Легаси step-конфиги (`steps` + `template.render`) работают как раньше.
@@ -142,7 +142,7 @@ st-ah-core/
 **Важно:** при изменении движка обнови и `ENGINE_VERSION` внутри `engine.js`,
 и `engine/version.json` — они должны совпадать.
 
-**Шаблоны v3** живут в отдельной репе (`AlhenaTemplates`): см. её README и
+**Шаблоны v3** живут в отдельной репе (`st-ah-templates`): см. её README и
 раздел ниже. URL шаблона поддерживает пин по тегу (`@v1`) — ломающее изменение
 шаблона = новый тег.
 
@@ -334,12 +334,12 @@ ahcore.pending / pending_at — флаг старта (TTL-защита от г�
 ### Локальная разработка
 
 ```bash
-cd AlhenaCore && node tools/dev-server.mjs        # раздаёт и ../AlhenaTemplates
+cd AlhenaCore && node tools/dev-server.mjs        # раздаёт и ../st-ah-templates
 # в конфиге бота: template: { url: 'http://127.0.0.1:8123/templates/seraphina/' }
 ```
 
-Полный гайд автора шаблона — `AlhenaTemplates/README.md`; живой пример —
-`AlhenaTemplates/seraphina/index.html`.
+Полный гайд автора шаблона — `st-ah-templates/README.md`; живой пример —
+`st-ah-templates/seraphina/index.html`.
 
 ---
 

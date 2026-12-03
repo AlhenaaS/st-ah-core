@@ -1,7 +1,7 @@
 /**
  * Dev-сервер для локального тестирования AlhenaCore без GitHub.
  * Раздаёт папку проекта с CORS-заголовками (движок импортируется в iframe таверны)
- * и соседнюю репу шаблонов:  /templates/<bot>/<file>  →  ../AlhenaTemplates/<bot>/<file>
+ * и соседнюю репу шаблонов:  /templates/<bot>/<file>  →  ../st-ah-templates/<bot>/<file>
  *
  * Запуск:  node tools/dev-server.mjs [порт]
  * По умолчанию порт 8123. Остановка: Ctrl+C.
@@ -15,9 +15,9 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url)); // AlhenaCore/ (с завершающим сепаратором)
-// AlhenaTemplates — соседняя папка; URL со слэшем сохраняет завершающий сепаратор,
+// st-ah-templates — соседняя папка; URL со слэшем сохраняет завершающий сепаратор,
 // чтобы startsWith-проверка ниже не пробилась через sibling с похожим именем.
-const TPL_ROOT = fileURLToPath(new URL('../../AlhenaTemplates/', import.meta.url));
+const TPL_ROOT = fileURLToPath(new URL('../../st-ah-templates/', import.meta.url));
 const PORT = Number(process.argv[2] ?? 8123);
 const TPL_PREFIX = 'templates/';
 
