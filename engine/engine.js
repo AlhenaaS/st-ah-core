@@ -5,9 +5,12 @@
  * карточки (см. bots/seraphina.js) или инлайн-бандлом dist/engine-inline.mjs;
  * живёт в этом репо и обновляется автоматически.
  *
- * Архитектура v2: интро-визард живёт ПЕРВЫМ сообщением чата навсегда
- * (скрыто из контекста: is_hidden), выбранное приветствие добавляется
- * следующим сообщением персонажа, а интро превращается в хэдер истории.
+ * Архитектура v3: помимо легаси step-конфигов ({template: {css, render}}) движок
+ * умеет шаблоны-приложения — config.template = URL папки с index.html; движок
+ * fetch'ит его (no-store), инлайнит в интро-iframe и вызывает
+ * window.AHCORE_TEMPLATE.mount(bridge, host). Весь UI (шаги/peek/chooser) живёт
+ * в шаблоне; движок хостит: старт/is_hidden/state/финал/рестарт + встроенный
+ * lite-chooser, если шаблон не загрузился.
  *
  * Публичный API:
  *   boot(config, meta) — запустить движок с конфигом бота (см. README.md).
@@ -15,7 +18,7 @@
  * Версия должна совпадать с engine/version.json.
  */
 
-const ENGINE_VERSION = '0.4.3';
+const ENGINE_VERSION = '0.5.0';
 
 /** Маркер, по которому движок узнаёт своё интро-сообщение в чате. */
 const MARKER = 'data-ahcore="1"';
@@ -67,16 +70,36 @@ const UI_STRINGS = {
 //----------------------------------------------------------------------------------------------------------------------
 
 /**
+ * Нормализация template из конфига.
+ *  - строка '…/' или {url, layout: 'single'|'split'} → v3-режим (шаблон-приложение);
+ *  - {css, render} → легаси v2 (кастомный рендер step-машины);
+ *  - null → базовый рендер v2.
+ */
+function normalizeTemplate(raw) {
+    if (typeof raw === 'string' && raw) return { url: raw, layout: 'single', css: null, render: null };
+    if (raw && typeof raw === 'object') {
+        if (typeof raw.url === 'string' && raw.url) {
+            return { url: raw.url, layout: raw.layout === 'split' ? 'split' : 'single', css: null, render: null };
+        }
+        return { url: null, layout: 'single', css: raw.css ?? null, render: raw.render ?? null };
+    }
+    return { url: null, layout: 'single', css: null, render: null };
+}
+
+/**
  * Приводит конфиг бота к каноническому виду и валидирует.
  * Бросает ошибку, если конфиг непригоден (лоадер тогда просто молчит).
+ * v3-конфиг (template.url) может быть без steps — весь UI в шаблоне.
  */
 function normalizeConfig(raw) {
     const c = raw ?? {};
-    if (!Array.isArray(c.steps) || c.steps.length === 0) {
+    const template = normalizeTemplate(c.template);
+    const hasSteps = Array.isArray(c.steps) && c.steps.length > 0;
+    if (!hasSteps && !template.url) {
         throw new Error('AlhenaCore: config.steps is empty or missing');
     }
 
-    const steps = c.steps.map((step, i) => {
+    const steps = hasSteps ? c.steps.map((step, i) => {
         const s = step ?? {};
         const normalized = {
             id: String(s.id ?? `step_${i}`),
@@ -107,7 +130,7 @@ function normalizeConfig(raw) {
             }));
         }
         return normalized;
-    });
+    }) : [];
 
     return {
         bot_id: String(c.bot_id ?? 'alhena-bot'),
@@ -117,10 +140,10 @@ function normalizeConfig(raw) {
         showProgress: c.showProgress !== false,
         hideAttribution: c.hideAttribution !== false,
         theme: (c.theme && typeof c.theme === 'object') ? c.theme : {},
-        template: (c.template && typeof c.template === 'object') ? c.template : null,
         i18n: (c.i18n && typeof c.i18n === 'object') ? c.i18n : {},
         greetings: Array.isArray(c.greetings) ? c.greetings : [],
         steps,
+        template,
         // Зарезервировано для будущих слоёв (v1 не используется):
         lorebook: c.lorebook ?? null,
         stats: c.stats ?? null,
@@ -800,7 +823,7 @@ function buildIntroFragment(config, ctx) {
     // ВАЖНО: JSON.stringify молча выкидывает функции, поэтому когда берём из ИСХОДНОГО
     // config и конвертируем .toString() в сериализуемую копию.
     const serializable = JSON.parse(JSON.stringify(data));
-    if (config.template) {
+    if (config.template?.render) {
         serializable.template = {
             css: typeof config.template.css === 'string' ? config.template.css : '',
             render: typeof config.template.render === 'function' ? config.template.render.toString() : null,
@@ -837,7 +860,359 @@ function buildIntroFragment(config, ctx) {
  */
 function wrapCodeBlock(fragment) {
     const safe = fragment.replace(/`{4,}/g, '```');
-    return '````\n' + safe + '\n````';
+    return '````\n' + safe + '\n' + '````';
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// v3: шаблоны-приложения (fetch → inline → bridge → mount)
+//----------------------------------------------------------------------------------------------------------------------
+
+/** fetch текста с no-store: браузерный кэш не должен удерживать старый файл после пуша. */
+async function fetchText(url) {
+    const res = await fetch(url, { cache: 'no-store' });
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${url}`);
+    return res.text();
+}
+
+/**
+ * Экранирует литералы, ломающие HTML-парсер iframe (класс бага 0.4.2).
+ * В JS-строках `<\/script` семантически идентичен закрывающему тегу скрипта;
+ * в CSS `\/` = '/'.
+ */
+function guardScriptLiteral(js) {
+    return js.replace(/<\/script/gi, '<\\/script');
+}
+
+function guardStyleLiteral(css) {
+    return css.replace(/<\/style/gi, '<\\/style');
+}
+
+/**
+ * Скачивает шаблон бота и разбирает его на слои {markup, css, js}.
+ * index.html — одиночный файл (дефолт): DOMParser'ом вытаскиваются все <style>,
+ * все <script> и разметка body (без script/style). layout:'split' дополнительно
+ * подтягивает app.css/app.js из той же папки. Любая ошибка — throw, вызывающий
+ * код откатывается на встроенный lite-chooser.
+ */
+async function fetchTemplate(t) {
+    const base = t.url.endsWith('/') ? t.url : t.url + '/';
+    const doc = new DOMParser().parseFromString(await fetchText(base + 'index.html'), 'text/html');
+
+    const cssParts = [...doc.querySelectorAll('style')].map((n) => n.textContent);
+    const jsParts = [...doc.querySelectorAll('script')].map((n) => n.textContent);
+    const body = doc.body.cloneNode(true);
+    body.querySelectorAll('script, style').forEach((n) => n.remove());
+    const markup = body.innerHTML;
+
+    if (t.layout === 'split') {
+        try { cssParts.push(await fetchText(base + 'app.css')); }
+        catch (e) { console.warn('[AlhenaCore] split template: app.css недоступен', e); }
+        try { jsParts.push(await fetchText(base + 'app.js')); }
+        catch (e) { console.warn('[AlhenaCore] split template: app.js недоступен', e); }
+    }
+
+    const js = jsParts.join('\n;\n').trim();
+    if (!js || !/AHCORE_TEMPLATE/.test(js)) {
+        throw new Error('template script does not define AHCORE_TEMPLATE');
+    }
+    return { markup, css: cssParts.join('\n'), js };
+}
+
+/**
+ * Собирает самодостаточный v3-фрагмент для message-iframe:
+ * контейнер → стили (движок + шаблон) → разметка шаблона → скрипт шаблона
+ * (определяет AHCORE_TEMPLATE) → bootstrap-модуль движка (мост/мount/хэдер/fallback).
+ * tpl === null — шаблон не скачался: рантайм покажет встроенный lite-chooser.
+ */
+function buildTemplateFragment(config, ctx, tpl) {
+    const { lang, t, greetings, originalGreeting, originalSwipes } = ctx;
+    const data = {
+        lang,
+        bot_id: config.bot_id,
+        skip: config.skip,
+        showProgress: config.showProgress,
+        hideAttribution: config.hideAttribution,
+        theme: config.theme,
+        greetings,
+        original_greeting: originalGreeting,
+        original_swipes: originalSwipes,
+        strings: {
+            next: t('next'),
+            skip: t('skip'),
+            pick: t('pick'),
+            peek: t('peek'),
+            peekHide: t('peekHide'),
+            chooserTitle: t('chooserTitle'),
+            chooserHint: t('chooserHint'),
+            chooserBack: t('chooserBack'),
+            noEngine: t('noEngine'),
+            startFallback: t('startFallback'),
+            progressOf: t('progressOf'),
+            restart: t('restart'),
+        },
+    };
+    const payload = JSON.stringify(data).replace(/</g, '\\u003c');
+    const css = BASE_CSS + guardStyleLiteral(tpl?.css ?? '');
+
+    const parts = [
+        `<!-- AlhenaCore v3 template intro v${ENGINE_VERSION} (рендерится TavernHelper'ом как iframe, маркер: <body>) -->`,
+        `<div id="ahcore-app" ${MARKER}></div>`,
+        `<style>${css}</style>`,
+    ];
+    if (tpl) {
+        parts.push(tpl.markup);
+        //Concat-форма: литерал закрывающего тега скрипта в исходнике движка
+        // обрывал бы srcdoc-парсер TavernHelper'а (класс бага 0.4.2).
+        parts.push('<' + 'script>' + guardScriptLiteral(tpl.js) + '<' + '/script>');
+    }
+    parts.push(
+        '<script type="module">',
+        `window.AHCORE = ${payload};`,
+        `(${AHCORE_TEMPLATE_RUNTIME.toString()})();`,
+        '<' + '/script>',
+    );
+    return parts.join('\n');
+}
+
+/**
+ * Скачивает шаблон, при ошибке возвращает null (fallback-режим). Диагностика в лог.
+ */
+async function loadTemplateSafe(templateConfig) {
+    try {
+        return await fetchTemplate(templateConfig);
+    } catch (e) {
+        console.warn('[AlhenaCore] template fetch failed — используется встроенный lite-chooser', e);
+        return null;
+    }
+}
+
+//----------------------------------------------------------------------------------------------------------------------
+// Рантайм v3 внутри iframe: мост для шаблона, хэдер, lite-chooser (самодостаточный)
+//----------------------------------------------------------------------------------------------------------------------
+
+/**
+ * ВАЖНО: функция НЕ должна ссылаться на внешние переменные движка — исходник
+ * целиком внедряется в интро-сообщение. Глобалы от TavernHelper (predefine.js):
+ * getVariables, insertOrAssignVariables, createChatMessages, getLastMessageId,
+ * eventEmit, window.SillyTavern.
+ * Скрипт шаблона определяется ДО этого модуля (classic, только объявляет
+ * window.AHCORE_TEMPLATE) — mount вызывается здесь, после готовности DOM.
+ */
+function AHCORE_TEMPLATE_RUNTIME() {
+    const D = window.AHCORE;
+    const app = document.getElementById('ahcore-app');
+    if (!D || !app) return;
+
+    // Сущности собираются конкатенацией: пайплайн рендера сообщения декодирует
+    // HTML-entities в код-блоке, литеральные entity-строки в исходнике ломались.
+    const E_AMP = '&' + 'amp;', E_LT = '&' + 'lt;', E_GT = '&' + 'gt;', E_QUOT = '&' + 'quot;', E_APOS = '&' + '#39;';
+    const esc = (s) => String(s ?? '')
+        .replaceAll('&', E_AMP).replaceAll('<', E_LT).replaceAll('>', E_GT)
+        .replaceAll('"', E_QUOT).replaceAll("'", E_APOS);
+    /** Мини-разметка для fallback-подсмотра: **bold**, *italic*, переносы строк. */
+    const mdLite = (s) => esc(s)
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+        .replace(/\n/g, '<br>');
+
+    const readState = () => {
+        try { return getVariables({ type: 'chat' })?.ahcore ?? {}; } catch { return {}; }
+    };
+    const writeState = (patch) => {
+        try {
+            insertOrAssignVariables({ ahcore: patch }, { type: 'chat' });
+            // Немедленный сейв метаданных: дебаунс ~1с терял последний шаг.
+            window.SillyTavern.getContext().saveMetadata?.();
+        } catch (e) { console.error(e); }
+    };
+
+    /** Тема родителя → CSS-переменные рантайма (наследуются шаблоном). */
+    function applyTheme() {
+        let cs = null;
+        try { cs = getComputedStyle(window.parent.document.documentElement); } catch { /* ignore */ }
+        const get = (name, fallback) => {
+            try { return (cs?.getPropertyValue(name) ?? '').trim() || fallback; } catch { return fallback; }
+        };
+        const theme = D.theme ?? {};
+        const set = (name, value) => app.style.setProperty(name, value);
+        set('--ah-text', get('--SmartThemeBodyColor', '#dddddd'));
+        set('--ah-quote', get('--SmartThemeQuoteColor', '#8b6fc9'));
+        set('--ah-em', get('--SmartThemeEmColor', '#c9a86f'));
+        set('--ah-border', get('--SmartThemeBorderColor', 'rgba(128,128,128,.35)'));
+        set('--ah-tint', get('--SmartThemeBlurTintColor', '#1a1a22'));
+        set('--ah-font', get('--SmartThemeFontName', 'system-ui, sans-serif'));
+        if (theme.accent) set('--ah-accent', theme.accent); else set('--ah-accent', 'var(--ah-quote)');
+        if (theme.accent2) set('--ah-accent2', theme.accent2); else set('--ah-accent2', 'var(--ah-em)');
+    }
+
+    /** Прячет аватар/имя персонажа и свайп-UI у своего сообщения (same-origin родитель). */
+    function hideMessageChrome() {
+        try {
+            const mes = window.frameElement?.closest('.mes');
+            if (!mes) return;
+            mes.classList.add('ahcore-chromeless');
+            const parentDoc = window.parent.document;
+            if (!parentDoc.getElementById('ahcore-chromeless-style')) {
+                const style = parentDoc.createElement('style');
+                style.id = 'ahcore-chromeless-style';
+                style.textContent = [
+                    '.mes.ahcore-chromeless .mesAvatarWrapper',
+                    '.mes.ahcore-chromeless .ch_name',
+                    '.mes.ahcore-chromeless .swipe_left',
+                    '.mes.ahcore-chromeless .swipe_right',
+                    '.mes.ahcore-chromeless .swipes-counter',
+                    '.mes.ahcore-chromeless .swipe_counter',
+                    '.mes.ahcore-chromeless .mes_swipes',
+                ].join(',') + '{display:none !important;}';
+                parentDoc.head.appendChild(style);
+            }
+        } catch { /* нет доступа — остаётся обычная атрибуция */ }
+    }
+
+    /** Хэдер истории после финала: движок рисует его сам, шаблон не вызывается. */
+    function renderHeader(st) {
+        app.classList.add('ah-mode-header');
+        const g = D.greetings[st.greeting] ?? {};
+        const title = g.title || D.strings.startFallback;
+        app.innerHTML = `
+<div class="ah-header">
+  <span class="ah-header__emoji">${esc(g.emoji ?? '📖')}</span>
+  <span class="ah-header__title">${esc(title)}</span>
+</div>`;
+    }
+
+    let finalizing = false;
+
+    /**
+     * Мост шаблона (см. README шаблонов). state — снапшот на момент mount;
+     * свежее состояние шаблон получает через собственную логику + patch.
+     */
+    const bridge = {
+        lang: D.lang,
+        greetings: D.greetings ?? [],
+        swipes: Array.isArray(D.original_swipes) ? D.original_swipes : [D.original_greeting ?? ''],
+        strings: D.strings,
+        theme: D.theme ?? {},
+        skip: D.skip,
+        showProgress: D.showProgress !== false,
+        state: readState(),
+        patch(partial) {
+            if (partial && typeof partial === 'object') writeState(partial);
+        },
+        async finalize(greetingIndex) {
+            if (finalizing) return;
+            finalizing = true;
+            try {
+                const st = readState();
+                const swipes = Array.isArray(st.original_swipes) && st.original_swipes.length
+                    ? st.original_swipes
+                    : bridge.swipes;
+                let idx = Math.trunc(Number(greetingIndex));
+                if (!Number.isFinite(idx) || idx < 0) idx = 0;
+                idx = Math.min(idx, swipes.length - 1);
+                const text = swipes[idx] ?? '';
+                await createChatMessages([{ role: 'assistant', message: text }], { insert_at: 'end' });
+                const gid = getLastMessageId();
+                writeState({ completed: true, greeting: idx, greeting_message_id: gid, screen: null });
+                renderHeader({ ...st, greeting: idx });
+            } finally {
+                finalizing = false;
+            }
+        },
+        restart() {
+            // Исполнение — в движке (script-iframe): deleteChatMessages + setChatMessages
+            // на само сообщение нельзя изнутри (iframe пересоздаётся mid-flight).
+            try { eventEmit('ahcore:restart', { bot_id: D.bot_id }); }
+            catch (e) { console.error('[AlhenaCore] restart signal failed', e); }
+        },
+    };
+
+    /** Fallback: шаблон не смонтировался — lite-chooser на движковых стилях. */
+    let fbPeekIndex = null;
+
+    function renderFallback() {
+        const t = D.strings;
+        const items = (D.greetings ?? []).map((g) => `
+  <div class="ah-greet" data-action="choose-greeting" data-index="${g.index}" role="button" tabindex="0">
+    <span class="ah-greet__emoji">${esc(g.emoji)}</span>
+    <span class="ah-greet__text">
+      <span class="ah-greet__title">${esc(g.title)}</span>
+      ${g.excerpt ? `<span class="ah-greet__excerpt">${esc(g.excerpt)}</span>` : ''}
+    </span>
+    <button class="ah-peek-btn" data-action="peek" data-greeting="${g.index}">👁 ${esc(fbPeekIndex === g.index ? t.peekHide : t.peek)}</button>
+    <span class="ah-greet__pick">${esc(t.pick)}</span>
+  </div>`).join('');
+        const peek = fbPeekIndex != null ? (() => {
+            const g = D.greetings[fbPeekIndex] ?? {};
+            const text = bridge.swipes[fbPeekIndex] ?? '';
+            return `
+<div class="ah-peek">
+  <div class="ah-peek__title">${esc(g.emoji ?? '👁')} ${esc(g.title ?? '')}</div>
+  <div class="ah-peek__text">${mdLite(text)}</div>
+</div>`;
+        })() : '';
+        app.innerHTML = `
+<header class="ah-head">
+  <h2 class="ah-title">${esc(t.chooserTitle)}</h2>
+  <p class="ah-subtitle">${esc(t.chooserHint)}</p>
+</header>
+<div class="ah-list">${items}</div>
+${peek}`;
+    }
+
+    /** Мount шаблона: в дочерний контейнер — при неудаче он удаляется вместе
+     *  со своими слушателями, fallback остаётся чистым. */
+    function mountTemplate() {
+        const tplHost = document.createElement('div');
+        app.appendChild(tplHost);
+        try {
+            if (typeof window.AHCORE_TEMPLATE?.mount !== 'function') {
+                throw new Error('AHCORE_TEMPLATE.mount не определён');
+            }
+            window.AHCORE_TEMPLATE.mount(bridge, tplHost);
+            return true;
+        } catch (e) {
+            console.error('[AlhenaCore] template mount failed — встроенный lite-chooser', e);
+            tplHost.remove();
+            return false;
+        }
+    }
+
+    applyTheme();
+    if (D.hideAttribution !== false) hideMessageChrome();
+
+    const st = readState();
+    if (st.completed) {
+        renderHeader(st);
+        return;
+    }
+
+    if (!mountTemplate()) {
+        renderFallback();
+        // Fallback-события (после mountTemplate: слушатели шаблона уже удалены вместе
+        // с его контейнером либо не создавались).
+        app.addEventListener('click', (e) => {
+            const el = e.target.closest('[data-action]');
+            if (!el || !app.contains(el)) return;
+            if (el.dataset.action === 'peek') {
+                const idx = Number(el.dataset.greeting);
+                fbPeekIndex = fbPeekIndex === idx ? null : idx;
+                renderFallback();
+                app.querySelector('.ah-peek')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            } else if (el.dataset.action === 'choose-greeting') {
+                bridge.finalize(Number(el.dataset.index)).catch((err) => console.error('[AlhenaCore]', err));
+            }
+        });
+        app.addEventListener('keydown', (e) => {
+            if (e.key !== 'Enter' && e.key !== ' ') return;
+            const el = e.target.closest('[data-action]');
+            if (!el || !app.contains(el)) return;
+            e.preventDefault();
+            if (el.dataset.action === 'choose-greeting') {
+                bridge.finalize(Number(el.dataset.index)).catch((err) => console.error('[AlhenaCore]', err));
+            }
+        });
+    }
 }
 
 //----------------------------------------------------------------------------------------------------------------------
@@ -987,6 +1362,8 @@ async function startIntro(ctx, m0) {
     replaceState({
         version: ENGINE_VERSION,
         bot_id: config.bot_id,
+        template_url: config.template?.url ?? null,
+        template_layout: config.template?.url ? config.template.layout : null,
         started: true,
         completed: false,
         pending: true, // защита от гонки двойного CHAT_CHANGED (снимается после включения интро)
@@ -1002,13 +1379,27 @@ async function startIntro(ctx, m0) {
         greeting_message_id: null,
     });
 
-    const fragment = buildIntroFragment(config, {
-        lang,
-        t,
-        greetings,
-        originalGreeting: swipes[0],
-        originalSwipes: swipes,
-    });
+    // v3: шаблон-приложение (fetch может упасть — тогда фрагмент соберётся
+    // с tpl=null и рантайм покажет встроенный lite-chooser).
+    let fragment;
+    if (config.template?.url) {
+        const tpl = await loadTemplateSafe(config.template);
+        fragment = buildTemplateFragment(config, {
+            lang,
+            t,
+            greetings,
+            originalGreeting: swipes[0],
+            originalSwipes: swipes,
+        }, tpl);
+    } else {
+        fragment = buildIntroFragment(config, {
+            lang,
+            t,
+            greetings,
+            originalGreeting: swipes[0],
+            originalSwipes: swipes,
+        });
+    }
     const html = wrapCodeBlock(fragment);
     try {
         await setChatMessages([{
@@ -1108,6 +1499,18 @@ export async function boot(rawConfig, meta = {}) {
     console.info(`[AlhenaCore ${ENGINE_VERSION}] boot "${config.bot_id}" (lang=${lang})`);
 
     if (config.restartButton) registerRestartButton(ctx);
+
+    // v3: шаблон дёргает рестарт из message-iframe через событие TH (исполнение
+    // здесь, в script-iframe: setChatMessages на своё сообщение из iframe нельзя).
+    // Фильтр по bot_id: чужие боты на том же движке не должны рестартить друг друга.
+    try {
+        eventOn('ahcore:restart', (payload) => {
+            if (payload && payload.bot_id !== config.bot_id) return;
+            restartIntro(ctx).catch((e) => console.error('[AlhenaCore] restart (template) failed', e));
+        });
+    } catch (e) {
+        console.warn('[AlhenaCore] restart event subscription failed', e);
+    }
 
     const check = () => checkAndStart(ctx).catch((e) => console.error('[AlhenaCore] check failed', e));
 

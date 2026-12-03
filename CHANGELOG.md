@@ -2,6 +2,44 @@
 
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/).
 
+## [0.5.0] — 2026-12-03
+
+### Added — v3: шаблоны-приложения
+- **`config.template.url`**: движок fetch'ит шаблон (один `index.html` со стилями,
+  разметкой и скриптом; опционально `layout: 'split'` — + `app.css`/`app.js`),
+  инлайнит в интро-iframe и вызывает `window.AHCORE_TEMPLATE.mount(bridge, host)`.
+  Весь UI (шаги, when-роутинг, подсмотр, chooser) переезжает в шаблон; конфиг бота
+  — `bot_id` + `template.url` + метаданные приветствий. `steps` становятся
+  необязательными.
+- **Мост `AHCORE_BRIDGE`** (внутри iframe): `patch` (merge в `ahcore`),
+  `finalize(index)` (вставка приветствия + хэдер, гвард двойного финала),
+  `restart()` (сигнал через событие TH `ahcore:restart` — исполнение в
+  script-iframe, фильтр по `bot_id`), данные: `lang/greetings/swipes/strings/
+  theme/state/skip/showProgress`.
+- **Встроенный lite-chooser fallback**: шаблон не скачался или `mount` упал →
+  движок рисует выбор приветствий с подсмотром. Хэдер после финала рисует движок,
+  шаблон к завершённому чату не вызывается.
+- Репа **AlhenaTemplates** (отдельная): контракт моста в README, порт seraphina
+  одним `index.html` (полный паритет v2-визарда: lore → begin → trail с `when`,
+  peek, chooser, рестарт, клавиатура).
+- `tools/dev-server.mjs`: раздаёт соседнюю `AlhenaTemplates` по `/templates/<bot>/…`
+  (для отладки шаблонов без пуша; CORS, no-store, traversal-guard на оба корня).
+- `template: {url, layout}` / строка-URL в конфиге; `steps`-гард пропускает v3-конфиги
+  без шагов; в state пишутся `template_url`/`template_layout` (диагностика).
+- Guard-функции `guardScriptLiteral`/`guardStyleLiteral`: `</script` в скачанном
+  шаблоне экранируется автоматически (класс бага 0.4.2 автору шаблона не страшен).
+
+### Changed
+- Доки: убраны устаревшие советы (cache-buster по version.json, purge jsDelivr для
+  движка — движок и шаблоны качаются с raw `no-store`); уточнён мьютекс между
+  link- и автономным движками (общего `BOOTED`/мьютекса нет — включай что-то одно).
+
+### Совместимость
+- Легаси step-конфиги (`steps` + `template: {css, render}`) работают без изменений;
+  `bots/seraphina.autonomous.js` остался автономной витриной v2 (offline).
+- Старые чаты (фрагмент 0.4.x уже в message 0) продолжают жить своим рантаймом:
+  движок переписывает message 0 только при отсутствии маркера.
+
 ## [0.4.3] — 2026-12-03
 
 ### Fixed

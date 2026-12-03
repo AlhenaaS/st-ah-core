@@ -29,6 +29,13 @@ character message**, and the intro stays in the chat as a compact **story header
 > Requirements: SillyTavern 1.12+ and the **[JS-Slash-Runner (TavernHelper)](https://github.com/N0VI028/JS-Slash-Runner)** 4.x extension.
 > Group chats are not supported (v1).
 
+**v3 (0.5.0+): template apps.** The whole wizard UI (steps, peek, chooser) can live
+in a single HTML file from a templates repo (`AlhenaTemplates/<bot>/index.html`) —
+the engine fetches it at start, inlines it into the intro iframe and hands over a
+bridge (`AHCORE_BRIDGE`). The bot config shrinks to `bot_id` + `template.url` +
+greeting metadata. Legacy step configs (`steps` + `template.render`) keep working
+as before. See the "v3: template apps" section below.
+
 ---
 
 ## How it works
@@ -75,11 +82,16 @@ import 'https://cdn.jsdelivr.net/gh/AlhenaaS/st-ah-core@main/bots/<your-bot>.js'
 
 4. Save the card, export the PNG, test on a new chat.
 
-> 💡 jsDelivr caches the config file in the user's browser for up to 7 days. If you
-> edit `bots/<your-bot>.js` and want the change to land immediately — update the line
-> in the card, appending `?v=2` to the URL (any new number busts the cache). The
-> engine updates itself: the config has a built-in cache-buster driven by
-> `engine/version.json`.
+> 💡 jsDelivr caches the bot config file in the user's browser for up to 7 days (it
+> does not cache the engine or templates). If you edit `bots/<your-bot>.js` and want
+> the change to land immediately — update the line in the card, appending `?v=2` to
+> the URL (any new number busts the cache).
+
+**The engine** is fetched by the loader from `raw.githubusercontent.com` with
+`cache: 'no-store'` — a repo push lands on the user's next tavern visit, no purge
+needed (jsDelivr is not used for the engine: its @main cache holds stale versions
+for up to 12 h, and gcore ignores purges). **Templates** (v3) are fetched with
+`no-store` too — same mechanics.
 
 Config fixes are **pushes to the repo** — the published card never changes: users
 pick updates up on their next tavern visit.
@@ -93,8 +105,10 @@ Put **two** scripts into the card:
    call (copy `bots/seraphina.autonomous.js` and replace the config).
 
 Order doesn't matter (the config waits up to 10 s for the engine). Nothing is fetched
-from the network. If both options are enabled at once, there is no double start
-(repeated `boot()` is skipped, parallel checks are guarded by a mutex).
+from the network. If both options are enabled at once, each engine is a separate
+module instance in its own script-iframe — there are no shared `BOOTED`/mutexes
+between them; only the chat state (`pending` + intro marker) narrows the race.
+In practice, enable one or the other.
 
 After engine changes regenerate the bundle: `node tools/build-dist.mjs`.
 
@@ -121,13 +135,18 @@ st-ah-core/
 └── README_EN.md
 ```
 
-A push to `main` ships to users on their next tavern visit (the link pulls `@main`).
-jsDelivr caches for up to 12 h; to ship immediately, purge:
-`curl https://purge.jsdelivr.net/gh/AlhenaaS/st-ah-core@main/engine/engine.js`
-(and `version.json`, and the bot file if changed).
+A push to `main` ships to users on their next tavern visit: the engine and templates
+are fetched from raw.githubusercontent with `no-store` (no cache delays), while the
+bot file `bots/<bot>.js` goes through jsDelivr (~12 h cache) — if you changed it,
+purge `curl https://purge.jsdelivr.net/gh/AlhenaaS/st-ah-core@main/bots/<bot>.js`
+or bump `?v=N` in the card.
 
 **Important:** when changing the engine, update both `ENGINE_VERSION` inside
 `engine.js` and `engine/version.json` — they must match.
+
+**v3 templates** live in a separate repo (`AlhenaTemplates`): see its README and the
+section below. The template URL supports tag pinning (`@v1`) — a breaking template
+change = a new tag.
 
 ## Config reference (`AHCORE_CONFIG`)
 
@@ -140,7 +159,7 @@ jsDelivr caches for up to 12 h; to ship immediately, purge:
 | `showProgress` | boolean | `true` | Step progress dots. |
 | `hideAttribution` | boolean | `true` | Hide avatar/name and swipe UI on the intro message. |
 | `theme.accent`, `theme.accent2` | CSS color | SmartTheme | UI accents; empty — inherit the tavern theme. |
-| `template` | `{ css, render }` | — | Custom design: `css` string, `render: (ctx) => html`. |
+| `template` | URL string / `{url, layout}` / `{css, render}` | — | **v3:** template folder URL (`{url: '…/seraphina/'`, `layout: 'single' \| 'split'}`) — the whole UI lives in the template, see section below. **Legacy:** `{css, render}` — custom step-machine design: `css` string, `render: (ctx) => html`. |
 | `i18n` | `{ ru: {...}, en: {...} }` | — | UI string overrides. |
 | `steps` | array | — | Wizard steps (see below). |
 | `greetings` | array | — | `{ emoji, title }` per alternate_greetings index. |
@@ -252,6 +271,46 @@ ahcore.original_swipes     — original card greetings (for peek and restart)
 
 ---
 
+## v3: template apps (`template.url`)
+
+The engine is a thin host: intro start (`is_hidden`/marker), state in chat
+variables, the finale (greeting insertion), restart and a built-in fallback.
+The whole UI lives in the template.
+
+### Format
+
+One file `<bot>/index.html`: `<style>` + markup + `<script>` defining
+`window.AHCORE_TEMPLATE = { mount(bridge, host) }`. The script **does not run on
+its own** — the engine calls `mount` once the DOM and bridge are ready.
+`layout: 'split'` additionally fetches `app.css`/`app.js` from the same folder.
+
+### Bridge (`bridge`)
+
+| Field | Meaning |
+|---|---|
+| `lang` / `greetings` / `swipes` / `strings` / `theme` / `state` / `skip` / `showProgress` | Data: language, greeting metadata, full texts (peek), i18n strings, accents, `ahcore` state snapshot, skip mode, progress. |
+| `patch(partial)` | Merge into the `ahcore` state. |
+| `finalize(index)` | Finale: insert the greeting, mark `completed`, the engine renders the header. Do not render afterwards. |
+| `restart()` | "Restart intro": signals the engine via a TH event (`ahcore:restart`); execution happens in the script-iframe. |
+
+### Fallback
+
+If the template failed to download or `mount` threw, the engine renders a built-in
+lite chooser: the greeting list with peek and finale. The post-finale header is
+engine-rendered too — the template is never invoked for a completed chat.
+
+### Local development
+
+```bash
+cd AlhenaCore && node tools/dev-server.mjs        # serves ../AlhenaTemplates too
+# in the bot config: template: { url: 'http://127.0.0.1:8123/templates/seraphina/' }
+```
+
+Full authoring guide — `AlhenaTemplates/README.md`; live example —
+`AlhenaTemplates/seraphina/index.html`.
+
+---
+
 ## Known limitations (v1)
 
 - Group chats are not supported (the wizard simply does not engage there).
@@ -259,6 +318,11 @@ ahcore.original_swipes     — original card greetings (for peek and restart)
   model sees the chat only after the finale.
 - With message rendering disabled in TavernHelper the user sees a code block instead
   of the screen; "↺ Restart intro" after re-enabling render rebuilds it.
+- v3 templates are fetched over the network: if the engine itself is reachable but
+  the templates repo is not, the engine shows the built-in lite chooser; with no
+  network at all the engine never loads and the card works as a regular one.
+- The link engine and the autonomous variant are separate module instances: enable
+  one or the other (see "Installing into a card") — there is no shared mutex.
 
 ## Roadmap (layers above the core)
 
