@@ -16,7 +16,7 @@ const AHCORE_CONFIG = {
     bot_id: 'seraphina-forest',
     lang: 'auto',
     skip: 'chooser',
-    restartButton: true,
+    restartButton: false, // рестарт — кнопка в шаблоне и в fallback-chooser'е
     showProgress: true,
     theme: {},
     greetings: [

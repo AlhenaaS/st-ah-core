@@ -155,7 +155,7 @@ change = a new tag.
 | `bot_id` | string | `'alhena-bot'` | Bot identifier (logs, future use). |
 | `lang` | `'auto'` \| `'ru'` \| `'en'` | `'auto'` | UI language (step texts are multilingual independently). |
 | `skip` | `'chooser'` \| `'default'` \| `false` | `'chooser'` | What "Skip" does: intro picker / keep first_mes / hide the button. |
-| `restartButton` | boolean | `true` | "↺ Restart intro" button in the TavernHelper panel. |
+| `restartButton` | boolean | `true` | "↺ Restart intro" QR button in the TavernHelper panel. For v3 templates set `false` if the template has its own restart button (otherwise it duplicates); note: after the finale (header mode) the only in-chat restart is this button. |
 | `showProgress` | boolean | `true` | Step progress dots. |
 | `hideAttribution` | boolean | `true` | Hide avatar/name and swipe UI on the intro message. |
 | `theme.accent`, `theme.accent2` | CSS color | SmartTheme | UI accents; empty — inherit the tavern theme. |
@@ -296,8 +296,13 @@ its own** — the engine calls `mount` once the DOM and bridge are ready.
 ### Fallback
 
 If the template failed to download or `mount` threw, the engine renders a built-in
-lite chooser: the greeting list with peek and finale. The post-finale header is
+lite chooser: the greeting list with peek, restart and finale. The post-finale header is
 engine-rendered too — the template is never invoked for a completed chat.
+
+> 💡 Restart button: the template has its own (in the footer), and the fallback has
+> its own too — so set `restartButton: false` for v3 configs to keep the TH panel QR
+> button from duplicating. The only loss: after the finale, the in-chat restart is
+> available only via the QR button — keep `restartButton: true` if you need it there.
 
 ### Local development
 

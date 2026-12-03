@@ -1158,7 +1158,8 @@ function AHCORE_TEMPLATE_RUNTIME() {
   <p class="ah-subtitle">${esc(t.chooserHint)}</p>
 </header>
 <div class="ah-list">${items}</div>
-${peek}`;
+${peek}
+<footer class="ah-footer"><button class="ah-btn ah-btn--ghost" data-action="restart">${esc(t.restart)}</button></footer>`;
     }
 
     /** Мount шаблона: разметка шаблона (data-ahcore-template) переносится внутрь
@@ -1205,6 +1206,8 @@ ${peek}`;
                 app.querySelector('.ah-peek')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
             } else if (el.dataset.action === 'choose-greeting') {
                 bridge.finalize(Number(el.dataset.index)).catch((err) => console.error('[AlhenaCore]', err));
+            } else if (el.dataset.action === 'restart') {
+                bridge.restart();
             }
         });
         app.addEventListener('keydown', (e) => {
@@ -1214,6 +1217,8 @@ ${peek}`;
             e.preventDefault();
             if (el.dataset.action === 'choose-greeting') {
                 bridge.finalize(Number(el.dataset.index)).catch((err) => console.error('[AlhenaCore]', err));
+            } else if (el.dataset.action === 'restart') {
+                bridge.restart();
             }
         });
     }

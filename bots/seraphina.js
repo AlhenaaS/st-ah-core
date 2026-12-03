@@ -22,7 +22,7 @@ const AHCORE_CONFIG = {
     bot_id: 'seraphina-forest',
     lang: 'auto',
     skip: 'chooser',
-    restartButton: true,
+    restartButton: false, // рестарт — кнопка в шаблоне; QR-кнопка панели задвоала бы её
     showProgress: true,
     theme: {},
     greetings: [
