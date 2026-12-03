@@ -1734,13 +1734,14 @@ export async function boot(rawConfig, meta = {}) {
             + 'position:fixed;left:0;right:0;top:var(--ahTopBarH,35px);bottom:var(--ahInputH,60px);'
             + 'max-width:100vw !important;margin:0 !important;'
             + 'padding:0 !important;z-index:50;background:var(--SmartThemeBlurTintColor,#111);'
+            + 'align-items:stretch !important;' /* .mes — flex row c align-start: 100%-высоты детей не работают без stretch */
             + '}',
             '.mes.ahcore-chromeless:not(.ah-mode-header) .mes_text{'
             + 'padding:0 !important;width:100%;height:100%;max-width:none !important;overflow:hidden;}',
             '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render{width:100%;height:100%;}',
             '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render iframe{'
-            + 'width:100% !important;height:calc(100vh - var(--ahTopBarH,35px) - var(--ahInputH,60px)) !important;'
-            + 'border:none !important;}',
+            + 'width:100% !important;height:100% !important;'
+            + 'border:none !important;display:block !important;}',
             // Мобильные: тач-скролл должен работать ВНУТРИ fullscreen-сообщения —
             // запрещаем перехват жестов чатом и оставляем прокрутку самому iframe.
             '.mes.ahcore-chromeless:not(.ah-mode-header){overscroll-behavior:contain;touch-action:pan-y;}',
