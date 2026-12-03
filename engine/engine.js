@@ -960,12 +960,13 @@ function buildTemplateFragment(config, ctx, tpl) {
         `<style>${css}</style>`,
     ];
     if (tpl) {
-        parts.push(tpl.markup);
+        // Разметка шаблона — в маркер-обёртке: рантайм перед mount переносит её
+        // внутрь host-контейнера (шаблон рендерит в свои узлы через host.querySelector).
+        parts.push('<div data-ahcore-template>' + tpl.markup + '</div>');
         //Concat-форма: литерал закрывающего тега скрипта в исходнике движка
         // обрывал бы srcdoc-парсер TavernHelper'а (класс бага 0.4.2).
         parts.push('<' + 'script>' + guardScriptLiteral(tpl.js) + '<' + '/script>');
-    }
-    parts.push(
+    }    parts.push(
         '<script type="module">',
         `window.AHCORE = ${payload};`,
         `(${AHCORE_TEMPLATE_RUNTIME.toString()})();`,
@@ -1160,12 +1161,15 @@ function AHCORE_TEMPLATE_RUNTIME() {
 ${peek}`;
     }
 
-    /** Мount шаблона: в дочерний контейнер — при неудаче он удаляется вместе
-     *  со своими слушателями, fallback остаётся чистым. */
+    /** Мount шаблона: разметка шаблона (data-ahcore-template) переносится внутрь
+     *  host-контейнера, затем вызывается mount(bridge, host). При неудаче host
+     *  удаляется вместе с разметкой и слушателями шаблона — fallback чистый. */
     function mountTemplate() {
         const tplHost = document.createElement('div');
         app.appendChild(tplHost);
         try {
+            const wrapper = document.querySelector('[data-ahcore-template]');
+            if (wrapper) tplHost.appendChild(wrapper);
             if (typeof window.AHCORE_TEMPLATE?.mount !== 'function') {
                 throw new Error('AHCORE_TEMPLATE.mount не определён');
             }
