@@ -1718,9 +1718,13 @@ export async function boot(rawConfig, meta = {}) {
             + '}',
             '.mes.ahcore-chromeless:not(.ah-mode-header) .mes_text{'
             + 'padding:0 !important;width:100%;height:100%;max-width:none !important;overflow:hidden;}',
+            '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render{width:100%;height:100%;}',
             '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render iframe{'
             + 'width:100% !important;height:calc(100vh - var(--ahTopBarH,35px) - 2px) !important;'
             + 'border:none !important;}',
+            // Мобильные: тач-скролл должен работать ВНУТРИ fullscreen-сообщения —
+            // запрещаем перехват жестов чатом и оставляем прокрутку самому iframe.
+            '.mes.ahcore-chromeless:not(.ah-mode-header){overscroll-behavior:contain;touch-action:pan-y;}',
             // Превью-строка гасится и здесь (рантайм старого фрагмента мог не вставить).
             '.mes.ahcore-chromeless .mes_text > p:has(+ .TH-render){display:none !important;}',
         ].join('');
