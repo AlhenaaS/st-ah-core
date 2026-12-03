@@ -1710,9 +1710,28 @@ export async function boot(rawConfig, meta = {}) {
     // при каждом boot (правила движка меняются между версиями).
     try {
         const pdoc = window.parent.document;
+        // Нижняя граница fullscreen: панель ввода ST (#form_sheld / .send_form) живёт
+        // поверх #chat — 100vh её накрывал, кнопки футера оказывались под ней.
+        // Меряем фактическую высоту панели + топ-бара и кладём в CSS-переменные.
+        const measureBars = () => {
+            try {
+                const topBar = pdoc.getElementById('top-bar');
+                const form = pdoc.getElementById('form_sheld')
+                    ?? pdoc.querySelector('.send_form')
+                    ?? pdoc.querySelector('#send_but')?.closest('form');
+                const topH = topBar ? topBar.getBoundingClientRect().height : 35;
+                const formH = form ? form.getBoundingClientRect().height : 60;
+                const rootEl = pdoc.documentElement;
+                rootEl.style.setProperty('--ahTopBarH', `${Math.round(topH)}px`);
+                rootEl.style.setProperty('--ahInputH', `${Math.round(formH)}px`);
+            } catch { /* ignore */ }
+        };
+        measureBars();
+        // Панель меняет высоту (фокус на инпуте на мобиле поднимает клавиатуру и т.п.).
+        window.setInterval(measureBars, 2000);
         const FULLSCREEN_CSS = [
             '.mes.ahcore-chromeless:not(.ah-mode-header){'
-            + 'position:fixed;left:0;right:0;top:var(--ahTopBarH,35px);bottom:0;'
+            + 'position:fixed;left:0;right:0;top:var(--ahTopBarH,35px);bottom:var(--ahInputH,60px);'
             + 'max-width:100vw !important;margin:0 !important;'
             + 'padding:0 !important;z-index:50;background:var(--SmartThemeBlurTintColor,#111);'
             + '}',
@@ -1720,7 +1739,7 @@ export async function boot(rawConfig, meta = {}) {
             + 'padding:0 !important;width:100%;height:100%;max-width:none !important;overflow:hidden;}',
             '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render{width:100%;height:100%;}',
             '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render iframe{'
-            + 'width:100% !important;height:calc(100vh - var(--ahTopBarH,35px) - 2px) !important;'
+            + 'width:100% !important;height:calc(100vh - var(--ahTopBarH,35px) - var(--ahInputH,60px)) !important;'
             + 'border:none !important;}',
             // Мобильные: тач-скролл должен работать ВНУТРИ fullscreen-сообщения —
             // запрещаем перехват жестов чатом и оставляем прокрутку самому iframe.
