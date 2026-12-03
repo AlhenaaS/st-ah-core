@@ -873,7 +873,15 @@ function buildPreviewLine(ctx, greetings) {
     const { lang, t } = ctx;
     const g = greetings?.[0] ?? {};
     const title = resolveText(g.title, lang) || t('startFallback');
-    return t('previewOf').replaceAll('{emoji}', g.emoji ?? '📖').replaceAll('{title}', title);
+    const line = t('previewOf').replaceAll('{emoji}', g.emoji ?? '📖').replaceAll('{title}', title);
+    // Хвост из неразрывных пробелов: ST показывает в списке «Последние чаты» весь
+    // сырец сообщения, обрезая его CSS-клампом до 2 строк. Без паддинга на видимые
+    // строки лезет хвост код-блока («<!-- AlhenaCore v3…»). Хвост пробелов
+    // выталкивает код-блок за пределы клампа (переносы по nbsp занимают строки
+    // 1..N, остаток клипуется по правому краю). 600 хватает на 3-4 строки
+    // мобильной ширины с запасом. В чате весь <p> гасится chromeless-CSS,
+    // в промпт не попадает (is_hidden).
+    return line + '\u00A0'.repeat(600);
 }
 
 /**
