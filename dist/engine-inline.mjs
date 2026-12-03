@@ -430,19 +430,38 @@ function AHCORE_MESSAGE_RUNTIME() {
             parentDoc.getElementById('ahcore-chromeless-style')?.remove();
             const style = parentDoc.createElement('style');
             style.id = 'ahcore-chromeless-style';
-                style.textContent = [
-                    '.mes.ahcore-chromeless .mesAvatarWrapper',
-                    '.mes.ahcore-chromeless .ch_name',
-                    '.mes.ahcore-chromeless .swipe_left',
-                    '.mes.ahcore-chromeless .swipe_right',
-                    '.mes.ahcore-chromeless .swipes-counter',
-                    '.mes.ahcore-chromeless .swipe_counter',
-                    '.mes.ahcore-chromeless .mes_swipes',
-                ].join(',') + '{display:none !important;}'
-                    // Строка-превью перед код-блоком (см. startIntro) нужна только
-                    // списку «Последние чаты»; в чате её место занимает iframe.
-                    // TH оборачивает рендер в .TH-render — превью-<p> стоит ПЕРЕД ним.
-                    + '.mes.ahcore-chromeless .mes_text > p:has(+ .TH-render){display:none !important;}';
+            style.textContent = [
+                '.mes.ahcore-chromeless .mesAvatarWrapper',
+                '.mes.ahcore-chromeless .ch_name',
+                '.mes.ahcore-chromeless .swipe_left',
+                '.mes.ahcore-chromeless .swipe_right',
+                '.mes.ahcore-chromeless .swipes-counter',
+                '.mes.ahcore-chromeless .swipe_counter',
+                '.mes.ahcore-chromeless .mes_swipes',
+            ].join(',') + '{display:none !important;}'
+                // Строка-превью перед код-блоком (см. startIntro) нужна только
+                // списку «Последние чаты»; в чате её место занимает iframe.
+                // TH оборачивает рендер в .TH-render — превью-<p> стоит ПЕРЕД ним.
+                + '.mes.ahcore-chromeless .mes_text > p:has(+ .TH-render){display:none !important;}'
+                // Полноэкранный режим интро: сообщение выходит из колонки чата
+                // (sheld зажата max-width и паддингами) и занимает весь вьюпорт
+                // между топ-баром и формой ввода. Хэдер-режим (ah-mode-header)
+                // остаётся в потоке — там полноэкранность не нужна.
+                + '.mes.ahcore-chromeless:not(.ah-mode-header){'
+                + 'position:fixed;left:0;right:0;top:var(--ahTopBarH,35px);bottom:0;'
+                + 'width:100vw !important;max-width:100vw !important;margin:0 !important;'
+                + 'padding:0 !important;z-index:50;background:var(--SmartThemeBlurTintColor,#111);'
+                + '}'
+                + '.mes.ahcore-chromeless:not(.ah-mode-header) .mes_text{'
+                + 'padding:0 !important;width:100%;height:100%;max-width:none !important;'
+                + '}'
+                + '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render iframe{'
+                + 'width:100% !important;height:calc(100vh - var(--ahTopBarH,35px) - 2px) !important;'
+                + 'border:none !important;'
+                + '}'
+                + '.mes.ahcore-chromeless:not(.ah-mode-header) .mes_text{overflow:hidden;}';
+            // TH сам подстроит высоту iframe под контент: контент = 100vh-сцена,
+            // поэтому вычисленная высота совпадёт с фиксированной — без цикла роста.
             parentDoc.head.appendChild(style);
         } catch { /* нет доступа — остаётся обычная атрибуция */ }
     }
