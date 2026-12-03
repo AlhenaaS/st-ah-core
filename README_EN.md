@@ -304,6 +304,14 @@ engine-rendered too — the template is never invoked for a completed chat.
 > button from duplicating. The only loss: after the finale, the in-chat restart is
 > available only via the QR button — keep `restartButton: true` if you need it there.
 
+### Completed-chat header
+
+The built-in header (`── 🌿 Title ──`) carries a **hover-↺ restart**: the button
+fades in on hover (on touch devices it stays faintly visible), clicking it restarts
+the intro. A template can take the header over — the optional
+`header(bridge, host)` hook on `window.AHCORE_TEMPLATE` (see the templates README);
+if the hook is missing or throws, the engine renders the built-in one.
+
 ### Local development
 
 ```bash

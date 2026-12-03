@@ -620,6 +620,8 @@ ${peekPanelHtml()}
             const gid = getLastMessageId();
             writeState({ completed: true, greeting: idx, greeting_message_id: gid, screen: null });
             render();
+            // Немедленный сейв чата: дебаунс ST терял greeting+state при быстром уходе из чата.
+            try { await window.SillyTavern.getContext().saveChat?.(); } catch { /* ignore */ }
         } finally {
             finalizing = false;
         }
@@ -767,6 +769,11 @@ const BASE_CSS = `
 .ah-header::before,.ah-header::after{content:'';flex:1;height:1px;background:var(--ah-border);}
 .ah-header__emoji{font-size:1.05em;}
 .ah-header__title{font-size:.82em;letter-spacing:.08em;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+.ah-header__restart{background:transparent;border:none;color:var(--ah-accent);cursor:pointer;font:inherit;font-size:.85em;
+  opacity:0;padding:2px 8px;border-radius:6px;transition:opacity .15s,background .15s;}
+.ah-header:hover .ah-header__restart,.ah-header__restart:focus-visible{opacity:.55;}
+.ah-header__restart:hover{opacity:1;background:color-mix(in srgb,var(--ah-accent) 15%,transparent);}
+@media (hover: none){.ah-header__restart{opacity:.4;}}
 .ah-footer{display:flex;justify-content:flex-end;gap:10px;margin-top:auto;}
 .ah-btn{cursor:pointer;padding:9px 18px;border-radius:10px;font:inherit;font-weight:600;
   border:1px solid var(--ah-border);transition:filter .15s,border-color .15s;}
@@ -1070,16 +1077,38 @@ function AHCORE_TEMPLATE_RUNTIME() {
         } catch { /* нет доступа — остаётся обычная атрибуция */ }
     }
 
-    /** Хэдер истории после финала: движок рисует его сам, шаблон не вызывается. */
+    /** Хэдер истории после финала. Приоритет: шаблонный header(bridge, host) →
+     *  встроенный (emoji + заголовок + ненавязчивый hover-↺ рестарт). */
     function renderHeader(st) {
         app.classList.add('ah-mode-header');
+        bridge.state = st; // шаблон читает актуальный greeting из B.state
+        let tplHost = null;
+        try {
+            if (typeof window.AHCORE_TEMPLATE?.header === 'function') {
+                tplHost = createTemplateHost();
+                window.AHCORE_TEMPLATE.header(bridge, tplHost);
+                return;
+            }
+        } catch (e) {
+            console.error('[AlhenaCore] template header failed — встроенный хэдер', e);
+            if (tplHost) tplHost.remove();
+        }
         const g = D.greetings[st.greeting] ?? {};
         const title = g.title || D.strings.startFallback;
         app.innerHTML = `
 <div class="ah-header">
   <span class="ah-header__emoji">${esc(g.emoji ?? '📖')}</span>
   <span class="ah-header__title">${esc(title)}</span>
+  <button class="ah-header__restart" data-action="restart" title="${esc(D.strings.restart)}">↺</button>
 </div>`;
+        // Рантайм может исполниться повторно без пересоздания iframe — вешаем один раз.
+        if (!app.dataset.ahRestartBound) {
+            app.dataset.ahRestartBound = '1';
+            app.addEventListener('click', (e) => {
+                const el = e.target.closest('[data-action="restart"]');
+                if (el && app.contains(el)) bridge.restart();
+            });
+        }
     }
 
     let finalizing = false;
@@ -1116,6 +1145,9 @@ function AHCORE_TEMPLATE_RUNTIME() {
                 const gid = getLastMessageId();
                 writeState({ completed: true, greeting: idx, greeting_message_id: gid, screen: null });
                 renderHeader({ ...st, greeting: idx });
+                // Немедленный сейв чата: дебаунс ST терял greeting+state, если юзер
+                // быстро уходил из чата после финала (проверено живьём).
+                try { await window.SillyTavern.getContext().saveChat?.(); } catch { /* ignore */ }
             } finally {
                 finalizing = false;
             }
@@ -1162,15 +1194,24 @@ ${peek}
 <footer class="ah-footer"><button class="ah-btn ah-btn--ghost" data-action="restart">${esc(t.restart)}</button></footer>`;
     }
 
-    /** Мount шаблона: разметка шаблона (data-ahcore-template) переносится внутрь
-     *  host-контейнера, затем вызывается mount(bridge, host). При неудаче host
-     *  удаляется вместе с разметкой и слушателями шаблона — fallback чистый. */
-    function mountTemplate() {
+    /** Контейнер шаблона: разметка из [data-ahcore-template] переносится внутрь,
+     *  чтобы шаблон находил свои узлы через host.querySelector. При повторном
+     *  исполнении рантайма (TH может перерендерить сообщение без пересоздания
+     *  iframe) старый хост заменяется свежим — вместе с его слушателями. */
+    function createTemplateHost() {
+        const wrapper = document.querySelector('[data-ahcore-template]');
+        app.querySelectorAll(':scope > [data-ahcore-template-host]').forEach((n) => n.remove());
         const tplHost = document.createElement('div');
+        tplHost.setAttribute('data-ahcore-template-host', '');
+        if (wrapper) tplHost.appendChild(wrapper);
         app.appendChild(tplHost);
+        return tplHost;
+    }
+
+    /** Мount шаблона: createTemplateHost + вызов mount(bridge, host). */
+    function mountTemplate() {
+        const tplHost = createTemplateHost();
         try {
-            const wrapper = document.querySelector('[data-ahcore-template]');
-            if (wrapper) tplHost.appendChild(wrapper);
             if (typeof window.AHCORE_TEMPLATE?.mount !== 'function') {
                 throw new Error('AHCORE_TEMPLATE.mount не определён');
             }
