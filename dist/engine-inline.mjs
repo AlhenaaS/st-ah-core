@@ -447,9 +447,10 @@ function AHCORE_MESSAGE_RUNTIME() {
                 // (sheld зажата max-width и паддингами) и занимает весь вьюпорт
                 // между топ-баром и формой ввода. Хэдер-режим (ah-mode-header)
                 // остаётся в потоке — там полноэкранность не нужна.
+                // width не задаём: left/right+margin растягивают без переполнения.
                 + '.mes.ahcore-chromeless:not(.ah-mode-header){'
                 + 'position:fixed;left:0;right:0;top:var(--ahTopBarH,35px);bottom:0;'
-                + 'width:100vw !important;max-width:100vw !important;margin:0 !important;'
+                + 'max-width:100vw !important;margin:0 !important;'
                 + 'padding:0 !important;z-index:50;background:var(--SmartThemeBlurTintColor,#111);'
                 + '}'
                 + '.mes.ahcore-chromeless:not(.ah-mode-header) .mes_text{'
@@ -1699,6 +1700,63 @@ export async function boot(rawConfig, meta = {}) {
         eventOn(tavern_events.CHAT_CHANGED, check);
     } catch (e) {
         console.warn('[AlhenaCore] CHAT_CHANGED subscription failed', e);
+    }
+
+    // Полноэкранный режим: движок сам держит fullscreen-стиль в родителе и следит
+    // за режимом интро-сообщения. Рантайм фрагмента вешает ah-mode-header на
+    // #ahcore-app ВНУТРИ iframe при финале/резюме — класс недоступен снаружи,
+    // поэтому режиме синхронизируем по факту: observer смотрит классы app'а всех
+    // ahcore-iframe и зеркалит ah-mode-header на их .mes. Стиль перезаписывается
+    // при каждом boot (правила движка меняются между версиями).
+    try {
+        const pdoc = window.parent.document;
+        const FULLSCREEN_CSS = [
+            '.mes.ahcore-chromeless:not(.ah-mode-header){'
+            + 'position:fixed;left:0;right:0;top:var(--ahTopBarH,35px);bottom:0;'
+            + 'max-width:100vw !important;margin:0 !important;'
+            + 'padding:0 !important;z-index:50;background:var(--SmartThemeBlurTintColor,#111);'
+            + '}',
+            '.mes.ahcore-chromeless:not(.ah-mode-header) .mes_text{'
+            + 'padding:0 !important;width:100%;height:100%;max-width:none !important;overflow:hidden;}',
+            '.mes.ahcore-chromeless:not(.ah-mode-header) .TH-render iframe{'
+            + 'width:100% !important;height:calc(100vh - var(--ahTopBarH,35px) - 2px) !important;'
+            + 'border:none !important;}',
+            // Превью-строка гасится и здесь (рантайм старого фрагмента мог не вставить).
+            '.mes.ahcore-chromeless .mes_text > p:has(+ .TH-render){display:none !important;}',
+        ].join('');
+        const fsStyleId = 'ahcore-fullscreen-style';
+        pdoc.getElementById(fsStyleId)?.remove();
+        const fsStyle = pdoc.createElement('style');
+        fsStyle.id = fsStyleId;
+        fsStyle.textContent = FULLSCREEN_CSS;
+        pdoc.head.appendChild(fsStyle);
+
+        // Синхронизация ah-mode-header: iframe → .mes (both directions не нужны,
+        // источником правды является рантайм фрагмента).
+        const syncHeaderMode = () => {
+            for (const frame of pdoc.querySelectorAll('iframe')) {
+                const mes = frame.closest('.mes');
+                if (!mes || !mes.classList.contains('ahcore-chromeless')) continue;
+                let appInFrame = null;
+                try { appInFrame = frame.contentDocument?.getElementById('ahcore-app'); } catch { continue; }
+                if (!appInFrame) continue;
+                const headerMode = appInFrame.classList.contains('ah-mode-header');
+                mes.classList.toggle('ah-mode-header', headerMode);
+            }
+        };
+        syncHeaderMode();
+        const fsObserver = new MutationObserver(syncHeaderMode);
+        const chatEl = pdoc.getElementById('chat');
+        if (chatEl) {
+            fsObserver.observe(chatEl, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true });
+        }
+        // Чистка при выгрузке script-iframe.
+        window.addEventListener('pagehide', () => {
+            fsObserver.disconnect();
+            pdoc.getElementById(fsStyleId)?.remove();
+        }, { once: true });
+    } catch (e) {
+        console.warn('[AlhenaCore] fullscreen watcher unavailable', e);
     }
 
     // Чат мог уже быть загружен к моменту старта скрипта — проверяем сразу,
