@@ -18,7 +18,7 @@
  * Версия должна совпадать с engine/version.json.
  */
 
-const ENGINE_VERSION = '0.5.0';
+const ENGINE_VERSION = '0.5.1';
 
 /** Маркер, по которому движок узнаёт своё интро-сообщение в чате. */
 const MARKER = 'data-ahcore="1"';
@@ -46,6 +46,10 @@ const UI_STRINGS = {
         greetingFallback: 'Вступление',
         startFallback: 'Начало истории',
         noEngine: 'AlhenaCore: интерфейс интро недоступен. Установи расширение TavernHelper (JS-Slash-Runner).',
+        renderError: 'AlhenaCore: не удалось отрисовать интро — ошибка в шаблоне бота (подробности в консоли, F12).',
+        // Превью-строка перед код-блоком интро: в чате гасится chromeless-CSS,
+        // в списке «Последние чаты» это единственный читаемый текст.
+        previewOf: '*{emoji} {title}*',
         progressOf: '{a} / {b}',
     },
     en: {
@@ -61,6 +65,8 @@ const UI_STRINGS = {
         greetingFallback: 'Greeting',
         startFallback: 'Story start',
         noEngine: 'AlhenaCore: intro UI is unavailable. Install the TavernHelper (JS-Slash-Runner) extension.',
+        renderError: 'AlhenaCore: failed to render the intro — bot template error (details in console, F12).',
+        previewOf: '*{emoji} {title}*',
         progressOf: '{a} / {b}',
     },
 };
@@ -258,6 +264,49 @@ function buildGreetingList(config, swipes, lang) {
 }
 
 //----------------------------------------------------------------------------------------------------------------------
+// Роутинг/when: чистые хелперы (инжект в рантайм сообщения + node-тесты)
+//----------------------------------------------------------------------------------------------------------------------
+
+/**
+ * ЕДИНСТВЕННЫЙ источник правды логики when/роутинга. buildIntroFragment
+ * инжектит её ИСХОДНИК в интро-iframe (window.AHCORE_ROUTING), поэтому функция
+ * не должна ссылаться на внешние переменные движка. Экспорт — для мини-тестов
+ * (tools/test-engine.mjs, node без фреймворка).
+ */
+export function AHCORE_ROUTING() {
+    /** when сериализуется в строку (функция не переживает JSON) — восстанавливаем. */
+    const reviver = (src) => {
+        try { return new Function(`return (${src})`)(); } catch { return null; }
+    };
+    /** Виден ли шаг/опция при текущих answers/vars: when() === false → скрыть. */
+    const whenVisible = (item, answers, vars) => {
+        if (typeof item.when !== 'function') return true;
+        try { return Boolean(item.when(answers ?? {}, vars ?? {})); } catch { return true; }
+    };
+    /** Индекс шага по id или null (шаг исчез из конфига mid-wizard). */
+    const stepIndexById = (steps, id) => {
+        const i = steps.findIndex((s) => s.id === id);
+        return i >= 0 ? i : null;
+    };
+    /** Первый ВИДИМЫЙ шаг от index (вперёд): when === false проскакивается. null → финал. */
+    const nextVisibleStep = (steps, index, answers, vars) => {
+        for (let i = index; i < steps.length; i++) {
+            if (whenVisible(steps[i], answers, vars)) return i;
+        }
+        return null;
+    };
+    /** Индексы всех видимых шагов — для точек прогресса («3 / 3» по видимым). */
+    const visibleIndices = (steps, answers, vars) => {
+        const out = [];
+        for (let i = 0; i < steps.length; i++) {
+            if (whenVisible(steps[i], answers, vars)) out.push(i);
+        }
+        return out;
+    };
+    return { reviver, whenVisible, stepIndexById, nextVisibleStep, visibleIndices };
+}
+
+//----------------------------------------------------------------------------------------------------------------------
 // Рантайм визарда внутри iframe-сообщения (самодостаточный, внедряется как исходник)
 //----------------------------------------------------------------------------------------------------------------------
 
@@ -293,23 +342,18 @@ function AHCORE_MESSAGE_RUNTIME() {
         return customRenderFn;
     };
 
-    //----------------------------------------------------------------- when-условия
+    //----------------------------------------------------------------- when-условия / роутинг
     // when сериализуется движком в строку (функция не переживает JSON) — восстанавливаем.
     // Сигнатура: when(answers, vars) → boolean. answers/vars — из ahcore-состояния.
-    const reviver = (src) => {
-        try { return new Function(`return (${src})`)(); } catch { return null; }
-    };
+    // Чистые хелперы when/роутинга инжектятся тем же скриптом (см. buildIntroFragment)
+    // — тот же исходник тестируется в node (tools/test-engine.mjs).
+    const R = window.AHCORE_ROUTING;
     for (const step of D.steps) {
-        if (typeof step.when === 'string') step.when = reviver(step.when);
+        if (typeof step.when === 'string') step.when = R.reviver(step.when);
         for (const option of step.options ?? []) {
-            if (typeof option.when === 'string') option.when = reviver(option.when);
+            if (typeof option.when === 'string') option.when = R.reviver(option.when);
         }
     }
-    /** Виден ли шаг/опция при текущих answers/vars: when() === false → скрыть. */
-    const whenVisible = (item, answers, vars) => {
-        if (typeof item.when !== 'function') return true;
-        try { return Boolean(item.when(answers ?? {}, vars ?? {})); } catch { return true; }
-    };
 
     //----------------------------------------------------------------- утилиты
     // Сущности собираются конкатенацией: пайплайн рендера сообщения декодирует
@@ -380,9 +424,12 @@ function AHCORE_MESSAGE_RUNTIME() {
             if (!mes) return;
             mes.classList.add('ahcore-chromeless');
             const parentDoc = window.parent.document;
-            if (!parentDoc.getElementById('ahcore-chromeless-style')) {
-                const style = parentDoc.createElement('style');
-                style.id = 'ahcore-chromeless-style';
+            // Перезаписываем стиль при каждом рантайме: при reload страницы старый
+            // iframe чата вставляет свой стиль раньше нового, а «вставь, если нет»
+            // оставил бы устаревшее правило (селекторы движка меняются между версиями).
+            parentDoc.getElementById('ahcore-chromeless-style')?.remove();
+            const style = parentDoc.createElement('style');
+            style.id = 'ahcore-chromeless-style';
                 style.textContent = [
                     '.mes.ahcore-chromeless .mesAvatarWrapper',
                     '.mes.ahcore-chromeless .ch_name',
@@ -391,19 +438,21 @@ function AHCORE_MESSAGE_RUNTIME() {
                     '.mes.ahcore-chromeless .swipes-counter',
                     '.mes.ahcore-chromeless .swipe_counter',
                     '.mes.ahcore-chromeless .mes_swipes',
-                ].join(',') + '{display:none !important;}';
-                parentDoc.head.appendChild(style);
-            }
+                ].join(',') + '{display:none !important;}'
+                    // Строка-превью перед код-блоком (см. startIntro) нужна только
+                    // списку «Последние чаты»; в чате её место занимает iframe.
+                    // TH оборачивает рендер в .TH-render — превью-<p> стоит ПЕРЕД ним.
+                    + '.mes.ahcore-chromeless .mes_text > p:has(+ .TH-render){display:none !important;}';
+            parentDoc.head.appendChild(style);
         } catch { /* нет доступа — остаётся обычная атрибуция */ }
     }
 
     //----------------------------------------------------------------- шаблоны
     function progressHtml(stepIndex) {
         if (!D.showProgress || D.steps.length < 2) return '';
-        const visibleIdx = [];
-        for (let i = 0; i < D.steps.length; i++) {
-            if (whenVisible(D.steps[i], readState().answers ?? {}, readState().vars ?? {})) visibleIdx.push(i);
-        }
+        // readState один раз на весь расчёт (было — дважды на каждый шаг в цикле).
+        const st = readState();
+        const visibleIdx = R.visibleIndices(D.steps, st.answers ?? {}, st.vars ?? {});
         // Нет видимых шагов — прогресс не рисуем (рендер уйдёт в хэдер/финал).
         if (visibleIdx.length === 0) return '';
         // «3 / 3» считаем по видимым шагам: скрытые when-условием не показываются
@@ -458,11 +507,13 @@ ${progressHtml(stepIndex)}
 
     function renderChoice(step, stepIndex, st) {
         // Опции с when === false не показываются.
-        const visibleOptions = step.options.filter((o) => whenVisible(o, st.answers, st.vars));
+        const visibleOptions = step.options.filter((o) => R.whenVisible(o, st.answers, st.vars));
         const cards = visibleOptions.map((o) => `
   <div class="ah-card" data-action="choose" data-option="${esc(o.id)}" role="button" tabindex="0">
-    ${peekBtnHtml(o.greeting)}
-    <span class="ah-card__emoji">${esc(o.emoji)}</span>
+    <div class="ah-card__top">
+      <span class="ah-card__emoji">${esc(o.emoji)}</span>
+      ${peekBtnHtml(o.greeting)}
+    </div>
     <span class="ah-card__name">${esc(rt(o.name))}</span>
     ${o.tags ? `<span class="ah-card__tags">${esc(rt(o.tags))}</span>` : ''}
     ${o.description ? `<span class="ah-card__desc">${esc(rt(o.description))}</span>` : ''}
@@ -501,6 +552,13 @@ ${peekPanelHtml()}
 </footer>`;
     }
 
+    /** Сигнал рестарта в script-iframe движка: setChatMessages на само сообщение
+     *  из iframe нельзя (iframe пересоздаётся mid-flight) — исполнение в движке. */
+    function restartSignal() {
+        try { eventEmit('ahcore:restart', { bot_id: D.bot_id }); }
+        catch (e) { console.error('[AlhenaCore] restart signal failed', e); }
+    }
+
     /** Хэдер истории: компактный след интро, остающийся в чате после выбора. */
     function renderHeader(st) {
         app.classList.add('ah-mode-header');
@@ -510,38 +568,38 @@ ${peekPanelHtml()}
 <div class="ah-header">
   <span class="ah-header__emoji">${esc(g.emoji ?? '📖')}</span>
   <span class="ah-header__title">${esc(title)}</span>
+  <button class="ah-header__restart" data-action="restart" title="${esc(D.strings.restart)}">↺</button>
 </div>`;
+        // Ховер-рестарт из чата (паритет с v3-рантаймом; QR-кнопка при
+        // restartButton:false недоступна). Рантайм может исполниться повторно
+        // без пересоздания iframe — вешаем один раз.
+        if (!app.dataset.ahRestartBound) {
+            app.dataset.ahRestartBound = '1';
+            app.addEventListener('click', (e) => {
+                const el = e.target.closest('[data-action="restart"]');
+                if (el && app.contains(el)) restartSignal();
+            });
+        }
     }
 
     /** Кастомный шаблон бота: render(ctx) → html. Экшены биндятся по data-атрибутам. */
     function renderCustom(step, stepIndex, st) {
         const render = getCustomRender();
         if (typeof render !== 'function') {
-            return `<div class="ah-error">${esc(D.strings.noEngine)}</div>`;
+            // render задан, но не скомпилировался — это ошибка шаблона, а не
+            // отсутствие TH; noEngine здесь вводил бы в заблуждение.
+            return `<div class="ah-error">${esc(D.strings.renderError)}</div>`;
         }
         const ctx = {
             step, stepIndex, steps: D.steps, greetings: D.greetings, answers: st.answers ?? {},
+            vars: st.vars ?? {},
             lang: D.lang, strings: D.strings,
         };
         return String(render(ctx));
     }
 
     //----------------------------------------------------------------- роутинг
-    function stepIndexById(id) {
-        const i = D.steps.findIndex((s) => s.id === id);
-        return i >= 0 ? i : null;
-    }
-
-    const currentAnswersVars = (st) => ({ answers: st.answers ?? {}, vars: st.vars ?? {} });
-
-    /** Первый ВИДИМЫЙ шаг от index (вперёд): when === false проскакивается. */
-    function nextVisibleStep(index, st) {
-        const { answers, vars } = currentAnswersVars(st);
-        for (let i = index; i < D.steps.length; i++) {
-            if (whenVisible(D.steps[i], answers, vars)) return i;
-        }
-        return null; // видимых шагов дальше нет → финал
-    }
+    // Хелперы stepIndexById/nextVisibleStep/whenVisible — из AHCORE_ROUTING (R).
 
     async function showStep(index) {
         writeState({ step: index, screen: null });
@@ -550,13 +608,15 @@ ${peekPanelHtml()}
 
     /** Прыжок на следующий видимый шаг (или финал), с учётом явного goto. */
     async function advance(fromIndex, gotoId, st) {
+        const answers = st?.answers ?? {};
+        const vars = st?.vars ?? {};
         if (gotoId) {
-            const target = stepIndexById(gotoId);
-            if (target != null && whenVisible(D.steps[target], st.answers ?? {}, st.vars ?? {})) {
+            const target = R.stepIndexById(D.steps, gotoId);
+            if (target != null && R.whenVisible(D.steps[target], answers, vars)) {
                 return showStep(target);
             }
         }
-        const next = nextVisibleStep(fromIndex, st);
+        const next = R.nextVisibleStep(D.steps, fromIndex, answers, vars);
         if (next == null) return finalize(0);
         return showStep(next);
     }
@@ -581,14 +641,16 @@ ${peekPanelHtml()}
         if (Number.isInteger(option.greeting)) return finalize(option.greeting);
         // goto и следующие шаги фильтруются по when с УЖЕ обновлёнными answers.
         const updated = { ...st, answers, vars };
-        const fromIndex = stepIndexById(step.id) + 1;
         if (option.goto) {
-            const target = stepIndexById(option.goto);
-            if (target != null && whenVisible(D.steps[target], answers, vars)) {
+            const target = R.stepIndexById(D.steps, option.goto);
+            if (target != null && R.whenVisible(D.steps[target], answers, vars)) {
                 return showStep(target);
             }
         }
-        return advance(fromIndex, null, updated);
+        // Шаг мог исчезнуть из конфига mid-wizard (обновление карточки): clamp —
+        // иначе stepIndexById → null, null + 1 = 1 и шаг 0 молча пропускается.
+        const idx = R.stepIndexById(D.steps, step.id);
+        return advance(idx == null ? 0 : idx + 1, null, updated);
     }
 
     async function doSkip() {
@@ -680,8 +742,8 @@ ${peekPanelHtml()}
                 let i = Math.max(0, Math.min(st.step ?? 0, D.steps.length - 1));
                 // Резюм на шаге, скрытом when-условием (answers могли измениться
                 // или конфиг обновился), — переезжаем на первый видимый дальше.
-                if (!whenVisible(D.steps[i], st.answers ?? {}, st.vars ?? {})) {
-                    const next = nextVisibleStep(i, st);
+                if (!R.whenVisible(D.steps[i], st.answers ?? {}, st.vars ?? {})) {
+                    const next = R.nextVisibleStep(D.steps, i, st.answers ?? {}, st.vars ?? {});
                     if (next == null) {
                         // Видимых шагов не осталось — финализируем state (не только рендер
                         // хэдера: future-слои читают completed, а не рисуют его).
@@ -700,7 +762,9 @@ ${peekPanelHtml()}
             }
         } catch (e) {
             console.error('[AlhenaCore] render failed', e);
-            html = `<div class="ah-error">${esc(D.strings.noEngine)}</div>`;
+            // Это ошибка рендера (битый template.render автора), а не отсутствие
+            // TH — noEngine отправил бы юзера ставить стоящее расширение.
+            html = `<div class="ah-error">${esc(D.strings.renderError)}</div>`;
         }
         app.innerHTML = html;
     }
@@ -748,8 +812,11 @@ const BASE_CSS = `
   padding:14px;border-radius:12px;border:1px solid var(--ah-border);background:color-mix(in srgb,var(--ah-tint) 60%,transparent);
   color:inherit;font:inherit;transition:border-color .15s,transform .15s;}
 .ah-card:hover{border-color:var(--ah-accent);transform:translateY(-2px);}
+/* Emoji + peek-кнопка в одной строке: кнопка не наезжает на длинные имена
+   (было — padding-right:70px у __name под абсолютно позиционированную кнопку). */
+.ah-card__top{display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px;}
 .ah-card__emoji{font-size:1.5em;}
-.ah-card__name{font-weight:700;padding-right:70px;}
+.ah-card__name{font-weight:700;}
 .ah-card__tags{font-size:.8em;color:var(--ah-accent2);letter-spacing:.04em;text-transform:uppercase;}
 .ah-card__desc{font-size:.88em;opacity:.8;line-height:1.4;}
 .ah-list{display:flex;flex-direction:column;gap:8px;}
@@ -765,6 +832,8 @@ const BASE_CSS = `
 .ah-peek-btn{position:absolute;top:8px;right:8px;background:transparent;border:none;color:var(--ah-accent);cursor:pointer;
   font:inherit;font-size:.72em;opacity:.65;padding:2px 8px;border-radius:6px;transition:opacity .15s,background .15s;}
 .ah-peek-btn:hover{opacity:1;background:color-mix(in srgb,var(--ah-accent) 15%,transparent);}
+/* Внутри __top кнопка живёт в потоке flex-строки (абсолют — только в .ah-greet). */
+.ah-card__top .ah-peek-btn{position:static;}
 .ah-peek{border:1px solid var(--ah-border);border-left:3px solid var(--ah-accent);border-radius:10px;
   padding:12px 14px;background:color-mix(in srgb,var(--ah-tint) 40%,transparent);}
 .ah-peek__title{font-weight:700;margin-bottom:6px;}
@@ -795,6 +864,19 @@ const BASE_CSS = `
 `;
 
 /**
+ * Короткая строка-превью перед код-блоком: единственный читаемый текст интро
+ * в списке «Последние чаты» (ST показывает первые символы сырца). В чате
+ * гасится chromeless-CSS (см. hideMessageChrome), в промпт не попадает —
+ * сообщение целиком is_hidden.
+ */
+function buildPreviewLine(ctx, greetings) {
+    const { lang, t } = ctx;
+    const g = greetings?.[0] ?? {};
+    const title = resolveText(g.title, lang) || t('startFallback');
+    return t('previewOf').replaceAll('{emoji}', g.emoji ?? '📖').replaceAll('{title}', title);
+}
+
+/**
  * Собирает самодостаточный фрагмент (див + стили + скрипт) для message-iframe.
  * TavernHelper рендерит код-блок как iframe, если в тексте есть `<body` —
  * триггер спрятан в комментарии.
@@ -804,6 +886,7 @@ function buildIntroFragment(config, ctx) {
 
     const data = {
         lang,
+        bot_id: config.bot_id, // нужен restartSignal: фильтр ahcore:restart по боту
         skip: config.skip,
         showProgress: config.showProgress,
         hideAttribution: config.hideAttribution,
@@ -823,6 +906,8 @@ function buildIntroFragment(config, ctx) {
             chooserHint: ctx.t('chooserHint'),
             chooserBack: ctx.t('chooserBack'),
             noEngine: ctx.t('noEngine'),
+            renderError: ctx.t('renderError'),
+            restart: ctx.t('restart'),
             startFallback: ctx.t('startFallback'),
             progressOf: ctx.t('progressOf'),
         },
@@ -859,6 +944,8 @@ function buildIntroFragment(config, ctx) {
         `<style>${css}</style>`,
         '<script type="module">',
         `window.AHCORE = ${payload};`,
+        // Чистые хелперы when/роутинга: тот же исходник исполняется в node-тестах.
+        `window.AHCORE_ROUTING = (${AHCORE_ROUTING.toString()})();`,
         `(${AHCORE_MESSAGE_RUNTIME.toString()})();`,
         '<' + '/script>',
     ].join('\n');
@@ -1064,9 +1151,12 @@ function AHCORE_TEMPLATE_RUNTIME() {
             if (!mes) return;
             mes.classList.add('ahcore-chromeless');
             const parentDoc = window.parent.document;
-            if (!parentDoc.getElementById('ahcore-chromeless-style')) {
-                const style = parentDoc.createElement('style');
-                style.id = 'ahcore-chromeless-style';
+            // Перезаписываем стиль при каждом рантайме: при reload страницы старый
+            // iframe чата вставляет свой стиль раньше нового, а «вставь, если нет»
+            // оставил бы устаревшее правило (селекторы движка меняются между версиями).
+            parentDoc.getElementById('ahcore-chromeless-style')?.remove();
+            const style = parentDoc.createElement('style');
+            style.id = 'ahcore-chromeless-style';
                 style.textContent = [
                     '.mes.ahcore-chromeless .mesAvatarWrapper',
                     '.mes.ahcore-chromeless .ch_name',
@@ -1075,9 +1165,12 @@ function AHCORE_TEMPLATE_RUNTIME() {
                     '.mes.ahcore-chromeless .swipes-counter',
                     '.mes.ahcore-chromeless .swipe_counter',
                     '.mes.ahcore-chromeless .mes_swipes',
-                ].join(',') + '{display:none !important;}';
-                parentDoc.head.appendChild(style);
-            }
+                ].join(',') + '{display:none !important;}'
+                    // Строка-превью перед код-блоком (см. startIntro) нужна только
+                    // списку «Последние чаты»; в чате её место занимает iframe.
+                    // TH оборачивает рендер в .TH-render — превью-<p> стоит ПЕРЕД ним.
+                    + '.mes.ahcore-chromeless .mes_text > p:has(+ .TH-render){display:none !important;}';
+            parentDoc.head.appendChild(style);
         } catch { /* нет доступа — остаётся обычная атрибуция */ }
     }
 
@@ -1416,8 +1509,6 @@ async function startIntro(ctx, m0) {
     replaceState({
         version: ENGINE_VERSION,
         bot_id: config.bot_id,
-        template_url: config.template?.url ?? null,
-        template_layout: config.template?.url ? config.template.layout : null,
         started: true,
         completed: false,
         pending: true, // защита от гонки двойного CHAT_CHANGED (снимается после включения интро)
@@ -1454,7 +1545,11 @@ async function startIntro(ctx, m0) {
             originalSwipes: swipes,
         });
     }
-    const html = wrapCodeBlock(fragment);
+    // Превью-строка — СНАРУЖИ код-блока: в списке «Последние чаты» ST показывает
+    // первые символы сырца, и там должен быть читаемый текст, а не HTML. В чате
+    // строку гасит chromeless-CSS (см. hideMessageChrome), в промпт она не
+    // попадает — сообщение целиком is_hidden.
+    const html = buildPreviewLine(ctx, greetings) + '\n' + wrapCodeBlock(fragment);
     try {
         await setChatMessages([{
             message_id: 0,
@@ -1585,9 +1680,4 @@ export async function boot(rawConfig, meta = {}) {
         setTimeout(check, 600);
     };
     initialCheck();
-}
-
-/** Версия движка (для диагностики). */
-export function version() {
-    return ENGINE_VERSION;
 }

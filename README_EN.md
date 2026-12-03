@@ -155,7 +155,7 @@ change = a new tag.
 | `bot_id` | string | `'alhena-bot'` | Bot identifier (logs, future use). |
 | `lang` | `'auto'` \| `'ru'` \| `'en'` | `'auto'` | UI language (step texts are multilingual independently). |
 | `skip` | `'chooser'` \| `'default'` \| `false` | `'chooser'` | What "Skip" does: intro picker / keep first_mes / hide the button. |
-| `restartButton` | boolean | `true` | "↺ Restart intro" QR button in the TavernHelper panel. For v3 templates set `false` if the template has its own restart button (otherwise it duplicates); note: after the finale (header mode) the only in-chat restart is this button. |
+| `restartButton` | boolean | `true` | "↺ Restart intro" QR button in the TavernHelper panel. For v3 templates set `false` if the template has its own restart button (otherwise it duplicates); after the finale the in-chat restart lives in the header's hover-↺. |
 | `showProgress` | boolean | `true` | Step progress dots. |
 | `hideAttribution` | boolean | `true` | Hide avatar/name and swipe UI on the intro message. |
 | `theme.accent`, `theme.accent2` | CSS color | SmartTheme | UI accents; empty — inherit the tavern theme. |
@@ -241,7 +241,7 @@ The "Skip → intro picker" screen has it per item too.
 template: {
     css: '.ah-card{border-radius:20px;}',
     render: (ctx) => {
-        // ctx: { step, stepIndex, steps, greetings, answers, lang, strings }
+        // ctx: { step, stepIndex, steps, greetings, answers, vars, lang, strings }
         // Actions bind by data attributes:
         //   data-action="next" | "choose" (+data-option) | "skip" |
         //   "peek" (+data-greeting) | "choose-greeting" (+data-index) | "chooser-back"
@@ -254,9 +254,11 @@ template: {
 `render` is called per step; the engine wires clicks (delegated, by `data-action`)
 and persists state. Just return HTML.
 
-### Where the answers live
+### Who writes what into the `ahcore` state
 
-In chat variables (`/getvar` sees them too):
+A single chat-variable key `ahcore` (`/getvar` sees it too). As a card/template
+author remember: **the template writes only `screen`/`step`/`answers`/`vars`
+(via `bridge.patch`/wizard clicks), everything else — the engine.**
 
 ```
 ahcore.started             — wizard started
@@ -264,9 +266,14 @@ ahcore.completed           — wizard finished
 ahcore.greeting            — chosen greeting index
 ahcore.greeting_message_id — id of the added greeting message
 ahcore.step                — current step (for resume after reload)
+ahcore.screen              — 'chooser' | null (resume on the picker screen)
 ahcore.answers[stepId]     — chosen option id
 ahcore.vars                — vars merged from choices
 ahcore.original_swipes     — original card greetings (for peek and restart)
+ahcore.original_greeting   — the first greeting (peek/finale fallback)
+ahcore.original_saved      — greetings saved (restart reuses them)
+ahcore.version / bot_id    — engine version and bot id tags
+ahcore.pending / pending_at — start flag (TTL guard against the double CHAT_CHANGED race)
 ```
 
 ---
@@ -301,8 +308,8 @@ engine-rendered too — the template is never invoked for a completed chat.
 
 > 💡 Restart button: the template has its own (in the footer), and the fallback has
 > its own too — so set `restartButton: false` for v3 configs to keep the TH panel QR
-> button from duplicating. The only loss: after the finale, the in-chat restart is
-> available only via the QR button — keep `restartButton: true` if you need it there.
+> button from duplicating. After the finale, the in-chat restart lives in the header's
+> hover-↺ (built-in or template one) — the QR button is optional.
 
 ### Completed-chat header
 

@@ -165,7 +165,7 @@ st-ah-core/
 | `bot_id` | строка | `'alhena-bot'` | Идентификатор бота (в логах и на будущее). |
 | `lang` | `'auto'` \| `'ru'` \| `'en'` | `'auto'` | Язык UI (тексты шагов мультиязычны независимо). |
 | `skip` | `'chooser'` \| `'default'` \| `false` | `'chooser'` | Что делает «Пропустить»: экран выбора вступления / оставить first_mes / скрыть кнопку. |
-| `restartButton` | boolean | `true` | QR-кнопка «↺ Интро заново» в панели TavernHelper. Для v3-шаблонов ставь `false`, если кнопка рестарта есть в шаблоне (иначе задвоится); учти: после финала (хэдер-режим) рестарт из чата доступен только через эту кнопку. |
+| `restartButton` | boolean | `true` | QR-кнопка «↺ Интро заново» в панели TavernHelper. Для v3-шаблонов ставь `false`, если кнопка рестарта есть в шаблоне (иначе задвоится); после финала рестарт из чата живёт в hover-↺ хэдера. |
 | `showProgress` | boolean | `true` | Точки прогресса шагов. |
 | `hideAttribution` | boolean | `true` | Прятать аватар/имя персонажа и свайп-UI у интро-сообщения. |
 | `theme.accent`, `theme.accent2` | CSS-цвет | SmartTheme | Акценты интерфейса; пусто — наследуется от темы таверны. |
@@ -254,7 +254,7 @@ steps: [
 template: {
     css: '.ah-card{border-radius:20px;}',
     render: (ctx) => {
-        // ctx: { step, stepIndex, steps, greetings, answers, lang, strings }
+        // ctx: { step, stepIndex, steps, greetings, answers, vars, lang, strings }
         // Экшены биндятся по data-атрибутам:
         //   data-action="next" | "choose" (+data-option) | "skip" |
         //   "peek" (+data-greeting) | "choose-greeting" (+data-index) | "chooser-back"
@@ -267,9 +267,11 @@ template: {
 `render` вызывается на каждый шаг; движок сам навешивает клики (делегированно,
 по `data-action`) и пишет состояние. Достаточно вернуть HTML.
 
-### Где лежат ответы
+### Кто что пишет в `ahcore`-состояние
 
-В chat-переменных (`/getvar` их тоже видит):
+Единый ключ chat-переменных `ahcore` (`/getvar` его тоже видит). Автору
+карточки/шаблона достаточно помнить: **шаблон пишет только `screen`/`step`/
+`answers`/`vars` (через `bridge.patch`/клики визарда), остальное — движок.**
 
 ```
 ahcore.started            — визард запущен
@@ -277,9 +279,14 @@ ahcore.completed          — визард завершён
 ahcore.greeting           — выбранный индекс приветствия
 ahcore.greeting_message_id— id добавленного сообщения-приветствия
 ahcore.step               — текущий шаг (для резюма после перезагрузки)
+ahcore.screen             — 'chooser' | null (резюм на экране выбора)
 ahcore.answers[stepId]    — id выбранного варианта
 ahcore.vars               — vars из вариантов выбора
 ahcore.original_swipes    — исходные приветствия карточки (для подсмотра и рестарта)
+ahcore.original_greeting  — первое приветствие (фолбэк подсмотра/финала)
+ahcore.original_saved     — приветствия сохранены (рестарт переиспользует их)
+ahcore.version / bot_id   — метка версии движка и бота
+ahcore.pending / pending_at — флаг старта (TTL-защита от гонки двойного CHAT_CHANGED)
 ```
 
 ---
@@ -313,8 +320,8 @@ ahcore.original_swipes    — исходные приветствия карто
 
 > 💡 Кнопка рестарта: у шаблона она своя (в футере), у fallback — тоже своя,
 > поэтому для v3-конфигов ставь `restartButton: false`, чтобы QR-кнопка панели TH
-> не задваивала. Единственная потеря: после финала рестарт из чата доступен только
-> через QR-кнопку — если он нужен и там, оставь `restartButton: true`.
+> не задваивалась. После финала рестарт из чата доступен через hover-↺ в хэдере
+> (встроенном или шаблонном) — QR-кнопка опциональна.
 
 ### Хэдер завершённого чата
 
