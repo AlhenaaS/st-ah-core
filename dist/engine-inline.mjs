@@ -734,6 +734,10 @@ const BASE_CSS = `
 #ahcore-app{--ah-accent:var(--ah-quote);color:var(--ah-text);font-family:var(--ah-font);
   display:flex;flex-direction:column;gap:14px;min-height:60vh;padding:6px 2px;}
 #ahcore-app.ah-mode-header{min-height:0;padding:2px 0;gap:0;}
+/* Шаблонные контейнеры любят тянуть высоту под визард (min-height:*vh) —
+   в header-режиме гасим, иначе iframe растягивается пустотой. */
+#ahcore-app.ah-mode-header [data-ahcore-template-host],
+#ahcore-app.ah-mode-header [data-ahcore-template-host] *{min-height:0 !important;}
 .ah-head{display:flex;flex-direction:column;gap:4px;}
 .ah-title{margin:0;font-size:1.35em;font-weight:700;letter-spacing:.02em;}
 .ah-subtitle{margin:0;opacity:.75;font-size:.95em;}
